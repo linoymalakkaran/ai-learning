@@ -38,7 +38,8 @@ class Settings(BaseSettings):
 
     embedding_provider: EmbeddingProvider = "none"
     retrieval_top_k: int = 5
-    retrieval_min_score: float = 0.35
+    retrieval_min_score: float = 4.0
+    retrieval_min_coverage: float = 0.5
     max_context_chars: int = 6000
     max_question_chars: int = 2000
 

@@ -87,10 +87,16 @@ class AskService:
         results: list[RetrievalResult] = self._retriever.search(
             question, self._settings.retrieval_top_k
         )
+        coverage = self._retriever.query_coverage(question)
         retrieval_ms = int((time.perf_counter() - t_retr_start) * 1000)
 
         top_score = results[0].score if results else 0.0
-        if not results or top_score < self._settings.retrieval_min_score:
+        insufficient = (
+            not results
+            or top_score < self._settings.retrieval_min_score
+            or coverage < self._settings.retrieval_min_coverage
+        )
+        if insufficient:
             response = self._insufficient_context_response(request_id)
             log_quality(
                 self._settings.quality_log_path,
@@ -104,6 +110,7 @@ class AskService:
                 llm_ms=0,
                 total_ms=int((time.perf_counter() - t0) * 1000),
                 llm_mode="skipped",
+                coverage=round(coverage, 3),
             )
             return response
 

@@ -1,0 +1,11 @@
+# One-off compose override that forces LLM_PROVIDER=deterministic so the
+# shell-test suite can validate the full answered flow when the Azure
+# OpenAI endpoint is not reachable (e.g. corp network without VPN).
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f shell-test/docker-compose.deterministic.yml up -d api
+
+services:
+  api:
+    environment:
+      LLM_PROVIDER: deterministic

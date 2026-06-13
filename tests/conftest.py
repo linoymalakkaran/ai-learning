@@ -19,7 +19,8 @@ def tmp_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
     monkeypatch.setenv("INDEX_DIR", str(tmp_path / "index"))
     monkeypatch.setenv("LOG_DIR", str(tmp_path / "logs"))
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "docs"))
-    monkeypatch.setenv("RETRIEVAL_MIN_SCORE", "0.05")
+    monkeypatch.setenv("RETRIEVAL_MIN_SCORE", "0.5")
+    monkeypatch.setenv("RETRIEVAL_MIN_COVERAGE", "0.3")
     get_settings.cache_clear()
     return get_settings()
 

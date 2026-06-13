@@ -1,49 +1,59 @@
 """Section detection for the algebra textbook.
 
-The TOC sits on page 1. We use a fixed list of known sections as anchors and
-locate the first page where each section's heading appears verbatim. Anything
-before the first detected section is bucketed as "Front Matter".
+The TOC sits on page 1. Each known section is matched against one or more
+heading aliases (the canonical TOC name plus any longer variant that actually
+appears at the start of the section). To avoid matching the TOC entries on
+page 1 (e.g. `1.  Simplifying Expressions`), the heading must NOT be preceded
+by a numbered-list pattern.
 """
 from __future__ import annotations
 
 import re
-from typing import Sequence
+from typing import Mapping, Sequence
 
 from app.ingest.models import PageText, Section
 
-KNOWN_SECTIONS: tuple[str, ...] = (
-    "Simplifying Expressions",
-    "Solving Equations",
-    "Problem Solving",
-    "Inequalities",
-    "Absolute Values",
-    "Linear Equations",
-    "Systems of Equations",
-    "Laws of Exponents",
-    "Quadratics",
-    "Rationals",
-    "Radicals",
-)
+# Canonical title -> ordered list of headings to search for in page text.
+# The first alias that matches wins; the canonical key is kept as the title.
+KNOWN_SECTION_ALIASES: dict[str, tuple[str, ...]] = {
+    "Simplifying Expressions": ("Simplifying Expressions",),
+    "Solving Equations": ("Solving Equations",),
+    "Problem Solving": ("Problem Solving",),
+    "Inequalities": ("Inequalities",),
+    "Absolute Values": ("Absolute Values",),
+    "Linear Equations": ("Linear Equations",),
+    "Systems of Equations": ("Systems of Equations",),
+    "Laws of Exponents": ("Laws of Exponents",),
+    "Quadratics": ("Quadratics",),
+    "Rationals": ("Rational Expressions", "Rationals"),
+    "Radicals": ("Radical Expressions", "Radicals"),
+}
+
+KNOWN_SECTIONS: tuple[str, ...] = tuple(KNOWN_SECTION_ALIASES.keys())
 
 _HEADING_FLAGS = re.IGNORECASE | re.MULTILINE
 
 
 def _heading_pattern(title: str) -> re.Pattern[str]:
-    return re.compile(rf"(?:^|\n)\s*{re.escape(title)}\s*(?:\n|$)", _HEADING_FLAGS)
+    # Require the heading to start a line and NOT be preceded by `<digit>.  ` (a TOC entry).
+    return re.compile(
+        rf"(?:^|\n)(?!\d+\.\s){re.escape(title)}\s*(?:\n|$)",
+        _HEADING_FLAGS,
+    )
 
 
 def detect_sections(
     pages: Sequence[PageText],
-    known: Sequence[str] = KNOWN_SECTIONS,
+    aliases: Mapping[str, Sequence[str]] = KNOWN_SECTION_ALIASES,
 ) -> list[Section]:
     """Return ordered sections with start/end page numbers.
 
     Algorithm:
-    1. For each known section, find the first page (skipping the TOC on page 1)
-       whose text contains the heading as a standalone line.
+    1. For each canonical section, try each alias in order. Use the first page
+       whose text contains the alias as a standalone heading (not a TOC entry).
     2. Sort by start page.
-    3. Each section ends one page before the next section starts; the last
-       section ends on the final page.
+    3. Each section ends one page before the next; the last section ends on the
+       final page.
     """
     if not pages:
         return []
@@ -51,13 +61,16 @@ def detect_sections(
     last_page = pages[-1].page
     starts: list[tuple[int, str]] = []
 
-    for title in known:
-        pat = _heading_pattern(title)
-        for page in pages:
-            if page.page == 1:
-                continue
-            if pat.search(page.text):
-                starts.append((page.page, title))
+    for canonical, options in aliases.items():
+        for alias in options:
+            pat = _heading_pattern(alias)
+            matched_page: int | None = None
+            for page in pages:
+                if pat.search(page.text):
+                    matched_page = page.page
+                    break
+            if matched_page is not None:
+                starts.append((matched_page, canonical))
                 break
 
     starts.sort(key=lambda x: x[0])
@@ -67,7 +80,8 @@ def detect_sections(
         sections.append(Section(title="Front Matter", start_page=1, end_page=starts[0][0] - 1))
 
     for i, (start_page, title) in enumerate(starts):
-        end_page = starts[i + 1][0] - 1 if i + 1 < len(starts) else last_page
+        next_start = starts[i + 1][0] if i + 1 < len(starts) else last_page + 1
+        end_page = max(next_start - 1, start_page)
         sections.append(Section(title=title, start_page=start_page, end_page=end_page))
 
     return sections
