@@ -1,0 +1,33 @@
+.git/
+.github/
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Secrets
+.env
+.env.*
+!.env.example
+docs/creds.md
+
+# Planning artifacts not needed in the image
+plan/
+architecture/
+k8s/
+
+# Reviewer docs - keep README in image is fine but assignment PDF is not needed
+docs/Lead_AI_Engineer_Take_Home_Assignment.pdf
+
+# Generated host artifacts (will be bind-mounted)
+index/*
+logs/*
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,58 @@
+[project]
+name = "ai-learning-assistant"
+version = "0.1.0"
+description = "RAG-based AI learning assistant for the Algebra Review textbook"
+requires-python = ">=3.11"
+readme = "README.md"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+  "pydantic>=2.7",
+  "pydantic-settings>=2.4",
+  "pypdf>=4.2",
+  "rank-bm25>=0.2.2",
+  "numpy>=1.26",
+]
+
+[project.optional-dependencies]
+embeddings = ["sentence-transformers>=3.0"]
+openai = ["openai>=1.40"]
+dev = [
+  "pytest>=8",
+  "pytest-asyncio>=0.23",
+  "httpx>=0.27",
+  "ruff>=0.6",
+  "mypy>=1.10",
+]
+
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["app*", "cli*", "eval*"]
+exclude = ["tests*", "plan*", "architecture*", "k8s*", "docs*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["app", "cli", "eval", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC", "RUF"]
+ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "cli", "eval"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["app", "cli"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+addopts = "-ra -q"
+testpaths = ["tests"]
+asyncio_mode = "auto"
+markers = ["integration: end-to-end tests that exercise the API"]

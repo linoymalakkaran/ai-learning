@@ -1,0 +1,37 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+
+# Tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Secrets and env files
+.env
+.env.*
+!.env.example
+
+# Sensitive docs that must never ship
+docs/creds.md
+
+# Generated artifacts
+index/*
+!index/.gitkeep
+logs/*
+!logs/.gitkeep
+*.pkl
+*.npy
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
