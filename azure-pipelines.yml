@@ -128,41 +128,46 @@ stages:
 
         K3S_USER="dockeroot"
         K3S_HOST="10.0.99.51"
-        export SSHPASS="${K3S_SSH_PASSWORD}"
+        SSH_OPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10"
 
-        # Make sure sshpass is on the agent; otherwise fall back to a docker image.
-        if ! command -v sshpass >/dev/null 2>&1; then
-          echo "==> sshpass missing on agent; trying apt-get"
-          sudo -n apt-get update -qq 2>/dev/null && \
-            sudo -n apt-get install -y -qq sshpass 2>/dev/null || \
-            echo "==> apt-get install failed; will use docker fallback"
+        # Decide which SSH transport to use, ONCE.
+        # 1. Try plain SSH with BatchMode (key-auth only, no prompts). The
+        #    Docker agent VM is a sibling of the k3s VM so it may already
+        #    have key-auth set up to dockeroot@10.0.99.51.
+        # 2. Otherwise fall back to sshpass + password via a public alpine
+        #    image (no sudo on the agent, no GHCR auth required).
+        SSH_MODE="key"
+        if ! ssh $SSH_OPTS -o BatchMode=yes "${K3S_USER}@${K3S_HOST}" "true" 2>/dev/null; then
+          echo "==> key auth not available; falling back to sshpass via alpine"
+          SSH_MODE="docker"
+          docker pull -q alpine:3.20 >/dev/null
         fi
 
-        # run_ssh "<remote command>" — uses sshpass if available, otherwise docker.
+        # run_ssh "<remote command>": pipe the command into `ssh ... bash` so
+        # there is no shell-quoting hell around the secret value.
         run_ssh() {
           local cmd="$1"
-          if command -v sshpass >/dev/null 2>&1; then
-            sshpass -e ssh \
-              -o StrictHostKeyChecking=no \
-              -o UserKnownHostsFile=/dev/null \
-              "${K3S_USER}@${K3S_HOST}" "$cmd"
+          if [[ "$SSH_MODE" == "key" ]]; then
+            printf '%s\n' "$cmd" | ssh $SSH_OPTS "${K3S_USER}@${K3S_HOST}" bash
           else
-            docker run --rm -e SSHPASS \
-              ghcr.io/anchorfree/sshpass:latest \
-              sshpass -e ssh \
-              -o StrictHostKeyChecking=no \
-              -o UserKnownHostsFile=/dev/null \
-              "${K3S_USER}@${K3S_HOST}" "$cmd"
+            printf '%s\n' "$cmd" | docker run --rm -i \
+              -e SSHPASS="${K3S_SSH_PASSWORD}" \
+              -e SSH_OPTS="$SSH_OPTS" \
+              -e K3S_TARGET="${K3S_USER}@${K3S_HOST}" \
+              alpine:3.20 sh -c '
+                apk add --no-cache --quiet sshpass openssh-client >/dev/null 2>&1
+                sshpass -e ssh $SSH_OPTS "$K3S_TARGET" bash
+              '
           fi
         }
 
-        echo "==> apply azure-openai Secret (key + endpoint) to ai-learning ns"
+        echo "==> [$SSH_MODE] apply azure-openai Secret (key + endpoint) to ai-learning ns"
         run_ssh "kubectl -n ai-learning create secret generic azure-openai \
           --from-literal=AZURE_OPENAI_API_KEY='${AZURE_OPENAI_API_KEY}' \
           --from-literal=AZURE_OPENAI_ENDPOINT='${AZURE_OPENAI_ENDPOINT}' \
           --dry-run=client -o yaml | kubectl apply -f -"
 
-        echo "==> rolling restart so envFrom rebinds against new Secret values"
+        echo "==> [$SSH_MODE] rolling restart so envFrom rebinds against new Secret values"
         run_ssh "kubectl -n ai-learning rollout restart deployment ai-learning-assistant || true"
       displayName: 'Apply Secret & rollout restart'
       env:
