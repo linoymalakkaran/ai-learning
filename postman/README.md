@@ -9,8 +9,26 @@ Matches the [shell-test suite](../shell-test/run_api_tests.sh) one-for-one:
 | File | Purpose |
 |---|---|
 | [ai-learning-assistant.postman_collection.json](ai-learning-assistant.postman_collection.json) | Collection &mdash; 22 requests across 5 folders. |
-| [local.postman_environment.json](local.postman_environment.json) | Environment &mdash; `base_url` (default `http://localhost:8000`) and `student_id`. |
+| [local.postman_environment.json](local.postman_environment.json) | `base_url = http://localhost:8000` &mdash; direct `uvicorn` (`make dev`). |
+| [docker-desktop.postman_environment.json](docker-desktop.postman_environment.json) | `base_url = http://localhost:8000` &mdash; `docker compose up -d api`. |
+| [qa.postman_environment.json](qa.postman_environment.json) | `base_url = http://10.0.99.51/ai-learning` &mdash; deployed k3s QA via Kong. |
 | [run_newman.sh](run_newman.sh) | Headless Newman runner. Writes JSON report to `reports/`. |
+
+### Which environment do I pick?
+
+| You are running... | Use env |
+|---|---|
+| `make dev` / `uvicorn app.main:app` on the host | **Local** |
+| `docker compose up -d api` (also `... -f docker-compose.deterministic.yml`) | **Docker Desktop** |
+| The deployed app in k3s, reachable at `http://10.0.99.51/ai-learning/*` via Kong | **QA (k3s via Kong)** |
+
+> **Reaching QA from a restricted network.** If your laptop's firewall blocks
+> `10.0.99.51:80`, start the tunnel first and override `base_url`:
+>
+> ```bash
+> bash scripts/k3s-tunnel.sh -d     # forwards localhost:8080 -> Kong:80
+> BASE_URL=http://localhost:8080/ai-learning ENV=qa ./postman/run_newman.sh
+> ```
 
 ## Option A &mdash; Postman UI (import and click Run)
 
@@ -25,11 +43,15 @@ Matches the [shell-test suite](../shell-test/run_api_tests.sh) one-for-one:
    docker compose -f docker-compose.yml -f shell-test/docker-compose.deterministic.yml up -d api
    ```
 
-2. Open Postman &rarr; **File &rarr; Import** &rarr; pick **both** JSON files in this folder:
-   - `ai-learning-assistant.postman_collection.json`
-   - `local.postman_environment.json`
+2. Open Postman &rarr; **File &rarr; Import** &rarr; pick the collection and the env file(s)
+   you want from this folder:
+   - `ai-learning-assistant.postman_collection.json` *(always)*
+   - `local.postman_environment.json` *(uvicorn)*
+   - `docker-desktop.postman_environment.json` *(docker compose)*
+   - `qa.postman_environment.json` *(k3s deployed)*
 
-3. Top-right environment dropdown &rarr; select **AI Learning Assistant - Local**.
+3. Top-right environment dropdown &rarr; select the matching environment
+   (e.g. **AI Learning Assistant - QA (k3s via Kong)** for the deployed app).
 
 4. In the left sidebar, hover the collection name &rarr; click **Run** &rarr; **Run AI Learning Assistant**.
 
@@ -46,7 +68,17 @@ Matches the [shell-test suite](../shell-test/run_api_tests.sh) one-for-one:
 ## Option B &mdash; Newman (headless / CI)
 
 ```bash
-BASE_URL=http://localhost:8000 ./postman/run_newman.sh
+# Default = local env (uvicorn on http://localhost:8000)
+./postman/run_newman.sh
+
+# Docker Desktop:
+ENV=docker-desktop ./postman/run_newman.sh
+
+# Deployed QA (k3s via Kong):
+ENV=qa ./postman/run_newman.sh
+
+# Override the URL directly (wins over the env file's base_url):
+BASE_URL=http://10.0.99.51/ai-learning ./postman/run_newman.sh
 ```
 
 A JSON run report is written to [reports/newman-report.json](reports/newman-report.json).
