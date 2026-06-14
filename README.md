@@ -203,20 +203,50 @@ pytest tests/unit                       # unit tests only
 pytest tests/integration                # FastAPI integration tests
 ```
 
+### Two test modes (with / without Azure)
+
+The API has two LLM backends. Tests work against either &mdash; only the `docker compose`
+command changes.
+
+| Mode | When to use | Start command |
+|---|---|---|
+| **A &mdash; Deterministic** (no network) | Default. Works offline, no VPN, no Azure needed. | `docker compose -f docker-compose.yml -f shell-test/docker-compose.deterministic.yml up -d api` |
+| **B &mdash; Azure OpenAI `gpt-5.2-codex`** | On a network that resolves the Azure endpoint (corp VPN / office). | `docker compose up -d api` |
+
+Check which mode is active:
+
+```bash
+curl -s http://localhost:8000/health    # look at "llm_provider"
+```
+
+Is Azure reachable from this machine and from Docker? One script answers it:
+
+```bash
+bash scripts/check-azure-reachable.sh
+# Probes DNS + HTTP from your host AND from a fresh Docker container,
+# then prints the docker compose command to use (Mode A or Mode B).
+```
+
+Once the API is up, run **both** suites &mdash; same commands in either mode:
+
+```bash
+BASE_URL=http://localhost:8000 ./shell-test/run_api_tests.sh   # 77/77
+BASE_URL=http://localhost:8000 ./postman/run_newman.sh         # 72/72
+```
+
 ### Shell tests (curl-only)
 
 End-to-end smoke + safety + validation tests that hit the running HTTP API. No Python or Node
 needed &mdash; only `bash` and `curl`. See [shell-test/README.md](shell-test/README.md).
 
 ```bash
-docker compose up -d api
-BASE_URL=http://localhost:8000 ./shell-test/run_api_tests.sh
+BASE_URL=http://localhost:8000 ./shell-test/run_api_tests.sh   # 77 assertions / 26 requests
 ```
 
 ### Postman / Newman
 
-A Postman collection + Newman runner with 40 assertions across 13 requests. See
-[postman/README.md](postman/README.md).
+A Postman collection + Newman runner with **72 assertions across 22 requests** in 5 folders.
+See [postman/README.md](postman/README.md).
 
 ```bash
 BASE_URL=http://localhost:8000 ./postman/run_newman.sh
