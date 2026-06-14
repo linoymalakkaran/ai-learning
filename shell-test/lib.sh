@@ -4,8 +4,9 @@
 # Sourced by run_api_tests.sh. Defines:
 #   - colour codes
 #   - pass/fail counters and the `record_pass` / `record_fail` helpers
-#   - `http_get` / `http_post` wrappers around curl that capture status + body
-#   - `assert_*` helpers for common assertions
+#   - `http_get` / `http_post` / `http_request` wrappers around curl that
+#     capture status, body, and response headers
+#   - `assert_*` helpers for status, headers, JSON keys/values/regex
 #   - `summary` to print the final tally and exit non-zero on any failure
 
 set -u
@@ -36,6 +37,7 @@ FAIL_NAMES=()
 # Last response is written to these globals after every http_* call.
 LAST_STATUS=""
 LAST_BODY=""
+LAST_HEADERS=""
 
 log_section() {
   echo
@@ -70,24 +72,35 @@ require_cmd() {
   done
 }
 
-# Run a curl call and split the response into LAST_STATUS / LAST_BODY.
-# Usage: http <method> <path> [body_json]
-_http() {
+# Lower-level dispatcher. Splits the response into:
+#   LAST_STATUS  - 3-digit HTTP code (or empty on transport error)
+#   LAST_BODY    - response body as a single string
+#   LAST_HEADERS - raw response headers (status line + each `Key: value`)
+#
+# Usage: http_request <method> <path> [body] [extra curl args...]
+http_request() {
   local method="$1"
   local path="$2"
   local body="${3:-}"
+  shift 3 2>/dev/null || true
   local url="${BASE_URL%/}${path}"
-  local raw
+  local headers_file raw
+
+  headers_file="$(mktemp 2>/dev/null || echo "/tmp/h.$$.$RANDOM")"
 
   if [[ -n "$body" ]]; then
     raw="$(curl --silent --show-error --max-time "$TIMEOUT" \
+                -D "$headers_file" \
                 -H 'Content-Type: application/json' \
+                "$@" \
                 -X "$method" \
                 --data "$body" \
                 -w $'\n__STATUS__%{http_code}' \
                 "$url" 2>&1)" || true
   else
     raw="$(curl --silent --show-error --max-time "$TIMEOUT" \
+                -D "$headers_file" \
+                "$@" \
                 -X "$method" \
                 -w $'\n__STATUS__%{http_code}' \
                 "$url" 2>&1)" || true
@@ -95,11 +108,13 @@ _http() {
 
   LAST_STATUS="${raw##*__STATUS__}"
   LAST_BODY="${raw%$'\n'__STATUS__*}"
+  LAST_HEADERS="$(cat "$headers_file" 2>/dev/null || true)"
+  rm -f "$headers_file" 2>/dev/null || true
 }
 
-http_get()    { _http "GET"    "$1"; }
-http_post()   { _http "POST"   "$1" "$2"; }
-http_delete() { _http "DELETE" "$1"; }
+http_get()    { http_request "GET"    "$1"; }
+http_post()   { http_request "POST"   "$1" "$2"; }
+http_delete() { http_request "DELETE" "$1"; }
 
 # ---------------------------------------------------------------------------
 # Assertion helpers. Each takes a descriptive name as $1.
@@ -135,7 +150,29 @@ assert_json_has_key() {
   fi
 }
 
-# True if the body contains a `[S<digit>]` style citation tag.
+# Assert that a string field's value matches the given regex.
+assert_json_value_matches() {
+  local name="$1" key="$2" regex="$3"
+  local pattern="\"${key}\"[[:space:]]*:[[:space:]]*\"(${regex})\""
+  if [[ "${LAST_BODY}" =~ ${pattern} ]]; then
+    record_pass "${name}: ${key} matches /${regex}/"
+  else
+    record_fail "${name}: ${key} does not match /${regex}/"
+  fi
+}
+
+# Assert a JSON boolean `"key": true|false`.
+assert_json_bool() {
+  local name="$1" key="$2" expected="$3"
+  local pattern="\"${key}\"[[:space:]]*:[[:space:]]*${expected}([[:space:]]|,|})"
+  if [[ "${LAST_BODY}" =~ ${pattern} ]]; then
+    record_pass "${name}: ${key} = ${expected}"
+  else
+    record_fail "${name}: expected \"${key}\":${expected}"
+  fi
+}
+
+# Body contains a `[S<digit>]` style citation tag.
 assert_citation_tag() {
   local name="$1"
   if [[ "${LAST_BODY}" =~ \[S[0-9]+\] ]]; then
@@ -148,6 +185,61 @@ assert_citation_tag() {
 assert_safety_status() {
   local name="$1" expected="$2"
   assert_json_contains "${name}" "safety_status" "${expected}"
+}
+
+# Check a response header value matches a regex. Header name match is
+# case-insensitive. Pass `.+` to only require presence.
+assert_header_matches() {
+  local name="$1" header_name="$2" regex="$3"
+  local lc_header lc_haystack matched_line value
+  lc_header="$(echo "$header_name" | tr '[:upper:]' '[:lower:]')"
+  lc_haystack="$(echo "$LAST_HEADERS" | tr '[:upper:]' '[:lower:]')"
+  matched_line="$(echo "$lc_haystack" | grep -E "^${lc_header}:" | tail -n 1 || true)"
+  if [[ -z "$matched_line" ]]; then
+    record_fail "${name}: header '${header_name}' not found"
+    return
+  fi
+  value="${matched_line#*:}"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%$'\r'}"
+  if [[ "$value" =~ ^${regex}$ ]]; then
+    record_pass "${name}: ${header_name} matches /${regex}/"
+  else
+    record_fail "${name}: ${header_name}='${value}' does not match /${regex}/"
+  fi
+}
+
+# Extract a string value for `key` from LAST_BODY (first occurrence).
+json_string() {
+  local key="$1"
+  local pattern="\"${key}\"[[:space:]]*:[[:space:]]*\"([^\"]+)\""
+  if [[ "${LAST_BODY}" =~ ${pattern} ]]; then
+    echo "${BASH_REMATCH[1]}"
+  fi
+}
+
+# Extract a response header value (case-insensitive).
+header_value() {
+  local name="$1"
+  local lc_name lc_haystack matched
+  lc_name="$(echo "$name" | tr '[:upper:]' '[:lower:]')"
+  lc_haystack="$(echo "$LAST_HEADERS" | tr '[:upper:]' '[:lower:]')"
+  matched="$(echo "$lc_haystack" | grep -E "^${lc_name}:" | tail -n 1 || true)"
+  [[ -z "$matched" ]] && return
+  matched="${matched#*:}"
+  matched="${matched#"${matched%%[![:space:]]*}"}"
+  matched="${matched%"${matched##*[![:space:]]}"}"
+  printf '%s' "${matched%$'\r'}"
+}
+
+# Assert two strings are equal. Useful for cross-request correlation.
+assert_equal() {
+  local name="$1" actual="$2" expected="$3"
+  if [[ "$actual" == "$expected" ]]; then
+    record_pass "${name}: '${actual}' == '${expected}'"
+  else
+    record_fail "${name}: '${actual}' != '${expected}'"
+  fi
 }
 
 summary() {

@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ai-learning-config
+  namespace: ai-learning
+  labels:
+    app.kubernetes.io/name: ai-learning-assistant
+data:
+  APP_ENV: "kubernetes"
+  # Switch to "azure_openai" once the secret is in place.
+  LLM_PROVIDER: "deterministic"
+  AZURE_OPENAI_MODEL: "gpt-5.2-codex"
+  AZURE_OPENAI_ENDPOINT: "https://az-ai-codex-usain-openai.openai.azure.com/openai/responses?api-version=2025-04-01"
+  DATA_DIR: "/app/docs"
+  INDEX_DIR: "/app/index"
+  LOG_DIR: "/app/logs"
+  EMBEDDING_PROVIDER: "none"
+  RETRIEVAL_TOP_K: "5"
+  RETRIEVAL_MIN_SCORE: "4.0"
+  RETRIEVAL_MIN_COVERAGE: "0.5"
+  MAX_CONTEXT_CHARS: "6000"
+  MAX_QUESTION_CHARS: "2000"
+  PDF_FILENAME: "A Quick Algebra Review.pdf"

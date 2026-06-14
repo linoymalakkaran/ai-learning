@@ -34,6 +34,7 @@ COPY --chown=appuser:appuser app ./app
 COPY --chown=appuser:appuser cli ./cli
 COPY --chown=appuser:appuser eval ./eval
 COPY --chown=appuser:appuser tests ./tests
+COPY --chown=appuser:appuser docs ./docs
 COPY --chown=appuser:appuser pyproject.toml ./
 
 USER appuser
