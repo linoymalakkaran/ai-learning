@@ -70,8 +70,8 @@ if [[ "${KCTL[0]}" == "kubectl" ]]; then
   kubectl apply -f "${REPO_ROOT}/argocd/project.yaml"
   kubectl apply -f "${REPO_ROOT}/argocd/application-qa.yaml"
 else
-  cat "${REPO_ROOT}/argocd/project.yaml" "${REPO_ROOT}/argocd/application-qa.yaml" \
-    | ssh -o BatchMode=yes k3s 'kubectl apply -f -'
+  cat "${REPO_ROOT}/argocd/project.yaml" | ssh -o BatchMode=yes k3s 'kubectl apply -f -'
+  cat "${REPO_ROOT}/argocd/application-qa.yaml" | ssh -o BatchMode=yes k3s 'kubectl apply -f -'
 fi
 
 echo "==> done. Watch sync with:"
