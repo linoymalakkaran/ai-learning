@@ -6,3 +6,6 @@ resources:
   - configmap.yaml
   - deployment.yaml
   - service.yaml
+images:
+  - name: ai-learning-assistant
+    newTag: latest

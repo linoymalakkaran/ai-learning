@@ -1,0 +1,25 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# The 'qa' environment for ai-learning-assistant.
+#  - Uses Azure OpenAI (gpt-5.2-codex)
+#  - Exposed at http://10.0.99.51/ai-learning/* via Kong
+#
+# The image tag here is bumped by the Azure pipeline on every qa-branch push,
+# which lets ArgoCD detect the change and roll out the new pod.
+
+namespace: ai-learning
+
+resources:
+  - ../../base
+  - ingress.yaml
+
+patches:
+  - path: configmap-patch.yaml
+    target:
+      kind: ConfigMap
+      name: ai-learning-config
+
+images:
+  - name: ai-learning-assistant
+    newTag: qa-bootstrap

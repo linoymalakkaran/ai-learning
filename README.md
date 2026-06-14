@@ -271,12 +271,39 @@ logged.
   sentence-transformers path is not wired up. Adding it is a config-flip plus a `LocalEmbedder`
   implementation.
 
+## Deploying to Kubernetes (k3s + ArgoCD + Kong)
+
+The image deploys to a single-node k3s cluster at `10.0.99.51` using GitOps:
+
+- **Build**: Azure Pipelines (`azure-pipelines.yml`) — triggers on `qa` branch only.
+- **Sync**: ArgoCD `Application` `ai-learning-qa` tracks branch `qa`, path `k8s/overlays/qa`.
+- **Gateway**: existing cluster Kong, path `/ai-learning` (`konghq.com/strip-path: "true"`).
+- **LLM**: `qa` environment is set to Azure OpenAI `gpt-5.2-codex`.
+
+Anything merged to `qa` → pipeline builds, imports the image into k3s containerd, bumps the
+qa overlay's image tag, pushes back to `qa`; ArgoCD picks up the commit and rolls out the pod.
+
+See [docs/k3s-deployment.md](docs/k3s-deployment.md) for the full runbook.
+
+Key files:
+
+- [azure-pipelines.yml](azure-pipelines.yml) - qa-trigger build + image import + GitOps push.
+- [k8s/base/](k8s/base/) - environment-agnostic manifests.
+- [k8s/overlays/qa/](k8s/overlays/qa/) - QA overlay (Azure OpenAI + Kong Ingress).
+- [argocd/](argocd/) - ArgoCD `AppProject`, `Application`, and repo `Secret` template.
+- [scripts/setup-ssh-windows.ps1](scripts/setup-ssh-windows.ps1) - one-time passwordless SSH setup.
+- [scripts/k3s-bootstrap.sh](scripts/k3s-bootstrap.sh) - one-time cluster bootstrap (kubeconfig, namespace).
+- [scripts/argocd-bootstrap.sh](scripts/argocd-bootstrap.sh) - register repo with ArgoCD, create the Azure OpenAI secret, apply Project + Application.
+- [scripts/deploy-to-k3s.sh](scripts/deploy-to-k3s.sh) - manual deploy fallback (build, import, apply overlay).
+- [scripts/k3s-tunnel.sh](scripts/k3s-tunnel.sh) - SSH port-forward (laptop:8080 -> Kong:80, laptop:6443 -> kube API).
+
 ## Documents
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) - design choices, retrieval rationale, safety design,
   failure modes, scaling.
 - [AI_USAGE.md](AI_USAGE.md) - which AI tools were used, accepted/rejected outputs, one wrong
   AI output, verification, future work.
+- [docs/k3s-deployment.md](docs/k3s-deployment.md) - k3s + ArgoCD + Kong + Azure Pipelines runbook.
 - [plan/](plan/) - phase-by-phase implementation plan, engineering standards, traceability
   matrix, Definition of Done.
 - [architecture/](architecture/) - drawio diagram and detailed implementation notes.

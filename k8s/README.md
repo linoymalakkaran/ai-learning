@@ -1,35 +1,51 @@
 # Kubernetes manifests
 
-Targets a single-node k3s cluster at `10.0.99.51`. No DNS — exposed via `NodePort 30080`.
+Kustomize layout. Two layers:
 
-## Files
-
-| File | Purpose |
-|---|---|
-| `namespace.yaml` | Creates the `ai-learning` namespace |
-| `configmap.yaml` | Non-secret runtime config |
-| `secret.example.yaml` | Template for the Azure OpenAI key (do not commit a real key) |
-| `deployment.yaml` | API Deployment with an init container that builds the BM25 index |
-| `service.yaml` | NodePort Service exposing port `30080` |
-| `kustomization.yaml` | Apply everything except the Secret with `kubectl apply -k .` |
-
-## Image placeholder
-
-`deployment.yaml` contains the literal token `__IMAGE__` in two places (init container and API
-container). The CI pipeline (or the manual deploy script) substitutes that token with the real
-image reference (`ai-learning-assistant:<tag>`) before `kubectl apply`.
-
-If you want to apply by hand:
-
-```bash
-sed -i "s|__IMAGE__|ai-learning-assistant:latest|g" deployment.yaml
-kubectl apply -k .
+```
+k8s/
+  base/                       common, environment-agnostic
+    namespace.yaml
+    configmap.yaml            deterministic defaults; overlays patch
+    deployment.yaml           initContainer ingests PDF; runs as non-root
+    service.yaml              NodePort 30080 (kept for in-node smoke tests)
+    secret.example.yaml       template only -- do not commit a real key
+    kustomization.yaml
+  overlays/
+    qa/                       'qa' environment
+      kustomization.yaml      sets image: ai-learning-assistant:qa-<tag>
+      configmap-patch.yaml    LLM_PROVIDER=azure_openai, model=gpt-5.2-codex
+      ingress.yaml            Kong Ingress at path /ai-learning
 ```
 
-## Verify
+## How an environment is exposed
+
+| Layer | URL on the laptop | URL inside the cluster |
+|---|---|---|
+| Kong (preferred) | `http://localhost:8080/ai-learning/health` via [scripts/k3s-tunnel.sh](../scripts/k3s-tunnel.sh) (forwards `8080 -> k3s :80`) | `http://10.0.99.51/ai-learning/health` |
+| NodePort (fallback) | `http://localhost:8081/health` via tunnel `8081 -> :30080` | `http://10.0.99.51:30080/health` |
+
+The Kong path uses `konghq.com/strip-path: "true"`, so `/ai-learning/health` upstream becomes
+`/health` at the pod, matching the FastAPI routes unchanged.
+
+## Apply manually (rare; ArgoCD owns this in steady state)
 
 ```bash
-kubectl -n ai-learning rollout status deploy/ai-learning-assistant
-kubectl -n ai-learning get pods
-curl http://10.0.99.51:30080/health
+ssh k3s "kubectl apply -k -" < <(kubectl kustomize k8s/overlays/qa)
+# or
+bash scripts/deploy-to-k3s.sh    # build + import + apply overlay
 ```
+
+## Image substitution
+
+The base Deployment uses `image: ai-learning-assistant:latest`. The qa overlay's
+`images:` entry overrides `newTag` to the actual build tag. The pipeline
+(`azure-pipelines.yml`) patches the `newTag` value and pushes back to the qa
+branch; ArgoCD then syncs.
+
+## Secrets
+
+- `azure-openai` (in namespace `ai-learning`) holds `AZURE_OPENAI_API_KEY`.
+  Created by [scripts/argocd-bootstrap.sh](../scripts/argocd-bootstrap.sh). NOT in git.
+- `repo-ai-learning` (in namespace `ai-argocd`) holds the ADO PAT for ArgoCD to
+  clone this repo. Also created by the bootstrap script.

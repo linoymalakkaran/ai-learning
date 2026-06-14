@@ -1,0 +1,37 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ai-learning-qa
+  namespace: ai-argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: ai-learning
+  source:
+    repoURL: https://dev.azure.com/abudhabiports/AI%20Native%20Initiative/_git/ai-learning
+    targetRevision: qa
+    path: k8s/overlays/qa
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: ai-learning
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+      - RespectIgnoreDifferences=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+  ignoreDifferences:
+    - kind: Service
+      jqPathExpressions:
+        - .spec.ipFamilies
+        - .spec.ipFamilyPolicy
+        - .spec.sessionAffinity
+        - .spec.internalTrafficPolicy

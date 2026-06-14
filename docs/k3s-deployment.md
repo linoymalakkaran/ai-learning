@@ -1,186 +1,186 @@
-# k3s deployment runbook
+# k3s GitOps deployment runbook
 
-Deploy `ai-learning-assistant` to a single-node k3s cluster at `10.0.99.51`.
-Access via NodePort: `http://10.0.99.51:30080`.
+Deploy `ai-learning-assistant` to a single-node k3s cluster at `10.0.99.51` with:
 
-## Architecture
+- **Build** in an Azure DevOps pipeline (`azure-pipelines.yml`).
+- **Sync** with the cluster's existing ArgoCD (`ai-argocd` namespace).
+- **Expose** through the cluster's existing Kong API gateway at path `/ai-learning`.
+- **Env vars**: QA runs with Azure OpenAI (`gpt-5.2-codex`).
+
+## Topology
 
 ```
 Azure DevOps (self-hosted agent)
-    │  docker build / docker save
-    │  scp image.tar + manifests
-    │  ssh dockeroot@10.0.99.51
-    ▼
-k3s node (10.0.99.51)
-    sudo k3s ctr images import image.tar      ← image lives in containerd, not Docker
-    kubectl apply -f k8s/                      ← namespace, configmap, deployment, service
-        ├─ Namespace        ai-learning
-        ├─ ConfigMap        ai-learning-config
-        ├─ Secret           ai-learning-secrets   (optional, only for azure_openai mode)
-        ├─ Deployment       ai-learning-assistant
-        │     initContainer ingest      → builds BM25 index into emptyDir
-        │     container     api         → uvicorn on :8000, reads index from emptyDir
-        └─ Service          NodePort 30080 → 8000
+   |  on push to 'qa' branch
+   |    docker build  -> ai-learning-assistant:qa-<BuildId>
+   |    scp tarball   -> k3s node /tmp/ai-learning-deploy/
+   |    ssh           -> sudo k3s ctr images import   (no container registry)
+   |    python -> sed image tag in k8s/overlays/qa/kustomization.yaml
+   |    git commit + push origin qa     [skip ci]
+   v
+Azure Repos (qa branch)
+   |
+   |  ArgoCD polls (default 3m) OR webhook (optional)
+   v
+ArgoCD (ai-argocd ns)
+   Application: ai-learning-qa
+     project:        ai-learning
+     repoURL:        https://dev.azure.com/abudhabiports/AI%20Native%20Initiative/_git/ai-learning
+     targetRevision: qa
+     path:           k8s/overlays/qa
+     syncPolicy:     automated { prune, selfHeal }, ServerSideApply
+   v
+k3s cluster (ai-learning ns)
+   Namespace ai-learning
+   ConfigMap ai-learning-config       (LLM_PROVIDER=azure_openai, model=gpt-5.2-codex)
+   Secret    azure-openai             (out-of-band; holds AZURE_OPENAI_API_KEY)
+   Deployment ai-learning-assistant
+     initContainer ingest             -> builds BM25 index into emptyDir
+     container     api                 -> uvicorn on :8000
+   Service   ai-learning-assistant    (NodePort 30080 kept for in-node debug)
+   Ingress   ai-learning-assistant    (Kong, /ai-learning, strip-path)
+                                       -> Kong (10.0.99.51:80) -> /ai-learning -> /
 ```
 
 ## One-time setup
 
-### 1. Passwordless SSH from your Windows laptop
+### 1. Passwordless SSH from laptop to k3s
 
 ```powershell
-cd C:\Adports\AI-Test
-.\scripts\setup-ssh-windows.ps1
+C:\Adports\AI-Test> .\scripts\setup-ssh-windows.ps1
 ```
 
-This:
-
-- Generates `~/.ssh/id_ed25519_k3s` (no passphrase).
-- Adds an SSH `Host k3s` alias so you can `ssh k3s` instead of `ssh dockeroot@10.0.99.51`.
-- Prints a one-line command that uploads the public key to the server. Run it once,
-  enter the password `dockeroot`, then never again.
+Then upload the printed public key once (`dockeroot` password prompt).
 
 Verify:
 
-```powershell
-ssh k3s "hostname && id"
+```bash
+ssh k3s 'hostname'
 ```
 
-### 2. Bootstrap the k3s node (once)
+### 2. Bootstrap the k3s node (kubeconfig for dockeroot, namespace)
 
 ```bash
 scp -i ~/.ssh/id_ed25519_k3s scripts/k3s-bootstrap.sh dockeroot@10.0.99.51:/tmp/
-ssh k3s "bash /tmp/k3s-bootstrap.sh"
+ssh k3s 'bash /tmp/k3s-bootstrap.sh'
 ```
 
-This script:
+### 3. Wire up ArgoCD
 
-- Copies `/etc/rancher/k3s/k3s.yaml` to `~/.kube/config` so `kubectl` works without `sudo`.
-- Creates the `ai-learning` namespace.
-- Creates an empty `ai-learning-secrets` Secret (placeholder for the Azure OpenAI key).
-
-Re-running is safe.
-
-### 3. Sudoers note for `k3s ctr images import`
-
-The deploy uses `sudo k3s ctr images import ...`. If `dockeroot` is prompted for a sudo
-password, the SSH task in the pipeline will hang. Add a passwordless sudo rule for the
-two commands the pipeline runs:
+The cluster already runs ArgoCD. This script registers the repo, creates the
+Azure OpenAI secret, and applies the Project + Application.
 
 ```bash
-ssh k3s "echo 'dockeroot ALL=(root) NOPASSWD: /usr/local/bin/k3s' | sudo tee /etc/sudoers.d/dockeroot-k3s && sudo chmod 0440 /etc/sudoers.d/dockeroot-k3s"
+export ADO_PAT='<PAT from docs/creds.md>'                  # Azure DevOps PAT, Code (Read) scope
+export AZURE_OPENAI_API_KEY='<key from docs/creds.md>'     # Azure OpenAI key
+bash scripts/argocd-bootstrap.sh
 ```
 
-### 4. Azure DevOps configuration
+Watch the first sync:
+
+```bash
+ssh k3s 'kubectl -n ai-argocd get application ai-learning-qa -w'
+```
+
+### 4. Azure DevOps pipeline configuration
 
 | Item | Value |
 |---|---|
-| Self-hosted agent pool | must reach `10.0.99.51` over SSH; needs `docker`, `ssh`, `scp`, `bash` |
-| Service connection (SSH) | name: `k3s-server`, host: `10.0.99.51`, user: `dockeroot`, private key: paste contents of `~/.ssh/id_ed25519_k3s` |
-| Variable group | `ai-learning-secrets` with secret variable `AZURE_OPENAI_API_KEY` (only needed for `azure_openai` mode) |
-| Environment | `ai-learning-k3s` (created by Azure DevOps on first run, or pre-create for approvals) |
+| Self-hosted agent pool | name `Default` (or edit `AGENT_POOL` in `azure-pipelines.yml`). Must have docker, ssh, scp, git, python3, and network reach to `10.0.99.51`. |
+| Service connection | type SSH, name `k3s-server`, host `10.0.99.51`, user `dockeroot`, private key from `~/.ssh/id_ed25519_k3s`. |
+| Repo permissions | Project Settings -> Repositories -> Security: grant the `[Project Name] Build Service` user **Contribute** on the `ai-learning` repo (needed for the pipeline to push the image-tag bump). |
+| Pipeline file | `azure-pipelines.yml` at the repo root. |
 
-The pipeline file is `azure-pipelines.yml` at the repo root. Edit the `variables:` block if
-your agent pool, service connection name, or k3s IP differ.
+No variable group is required — the Azure OpenAI key lives in the cluster, not in the pipeline.
 
-## Pipeline runs
+## Day-to-day flow
 
-`main` branch pushes trigger a build + deploy automatically. Two stages:
-
-1. **Build** — `docker build`, `docker save` to a tarball, publish as a pipeline artifact along
-   with the `k8s/` manifests and `scripts/`.
-2. **Deploy** — download artifacts, `scp` the tarball + manifests, `ssh + k3s ctr images import`,
-   `kubectl apply`, `rollout restart`, `curl /health` smoke test.
-
-The deploy stage parameter `llmProvider` flips `deterministic` ↔ `azure_openai`. The secret is
-created/updated by the pipeline from the `AZURE_OPENAI_API_KEY` variable.
-
-## Deploy without the pipeline (laptop fallback)
-
-Useful for first deploy or when iterating locally:
-
-```bash
-# from C:\Adports\AI-Test in a Bash terminal (git-bash, wsl, or the bundled bash terminal)
-export K3S_HOST=10.0.99.51
-export K3S_USER=dockeroot
-export IMAGE_TAG=dev-$(date +%s)
-export SSH_KEY=$HOME/.ssh/id_ed25519_k3s
-bash scripts/deploy-to-k3s.sh
+```text
+developer commits to qa
+        |
+        v
+pipeline builds, imports image to k3s, bumps qa kustomization image tag, pushes
+        |
+        v
+ArgoCD detects commit, syncs k8s/overlays/qa
+        |
+        v
+new pod rolls out
 ```
 
-To enable Azure OpenAI in one shot:
+## Verifying
+
+### Through Kong (production-style)
 
 ```bash
-export AZURE_OPENAI_API_KEY='<paste the key from docs/creds.md>'
-export LLM_PROVIDER=azure_openai
-bash scripts/deploy-to-k3s.sh
-```
-
-## Verify after deploy
-
-From the laptop:
-
-```bash
-curl http://10.0.99.51:30080/health
-curl -X POST http://10.0.99.51:30080/ask \
-  -H "Content-Type: application/json" \
+bash scripts/k3s-tunnel.sh -d                   # forward localhost:8080 -> k3s :80
+curl http://localhost:8080/ai-learning/health
+curl -X POST http://localhost:8080/ai-learning/ask \
+  -H 'Content-Type: application/json' \
   -d '{"student_id":"student-123","question":"How do I solve 4x - 7 = 21?","grade_level":"grade_8"}'
 ```
 
-`/health` should return:
+`/health` should report `"llm_provider":"azure_openai"`.
 
-```json
-{"status":"ok","version":"0.1.0","index_loaded":true,"llm_provider":"deterministic"}
-```
-
-`index_loaded=true` confirms the init container produced `chunks.jsonl` in the shared volume.
-
-## Operating
+### Direct on the node (fallback)
 
 ```bash
-ssh k3s
-kubectl -n ai-learning get pods
-kubectl -n ai-learning logs -l app.kubernetes.io/name=ai-learning-assistant -f
-kubectl -n ai-learning describe deploy ai-learning-assistant
-kubectl -n ai-learning rollout restart deploy/ai-learning-assistant
+ssh k3s 'curl http://localhost:30080/health'
 ```
 
-Quality log (one JSON line per `/ask`) lives in the pod's `emptyDir` at `/app/logs/quality.jsonl`.
-It does not survive a pod restart by design (no PVC for this single-node demo). For persistent
-logs, add a PVC and mount it at `/app/logs`.
-
-## Switching to Azure OpenAI later
+### ArgoCD state
 
 ```bash
-ssh k3s
-kubectl -n ai-learning create secret generic ai-learning-secrets \
-  --from-literal=AZURE_OPENAI_API_KEY='<key>' \
-  --dry-run=client -o yaml | kubectl apply -f -
-
-kubectl -n ai-learning patch configmap ai-learning-config \
-  --type merge -p '{"data":{"LLM_PROVIDER":"azure_openai"}}'
-
-kubectl -n ai-learning rollout restart deploy/ai-learning-assistant
+ssh k3s '
+kubectl -n ai-argocd get application ai-learning-qa
+kubectl -n ai-argocd describe application ai-learning-qa | tail -30
+'
 ```
+
+## Switching the model
+
+The model is encoded in `k8s/overlays/qa/configmap-patch.yaml`. Change `AZURE_OPENAI_MODEL`,
+push to `qa`, ArgoCD will roll out the new pod after the next config-only sync.
+
+## Switching to deterministic mode in qa (no Azure OpenAI calls)
+
+Edit `k8s/overlays/qa/configmap-patch.yaml`:
+
+```yaml
+data:
+  LLM_PROVIDER: "deterministic"
+```
+
+Push to `qa`. The `AZURE_OPENAI_API_KEY` secret is harmless when unused.
+
+## Adding more environments later
+
+Copy `k8s/overlays/qa` -> `k8s/overlays/staging` (or `prod`), tweak the configmap patch and
+the Ingress path (e.g. `/ai-learning-staging`), and add a second ArgoCD Application that
+points at the new overlay and a different branch.
 
 ## Troubleshooting
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `ImagePullBackOff` / `ErrImagePull` | image not imported into containerd | re-run `sudo k3s ctr images import`; confirm with `sudo k3s ctr images ls \| grep ai-learning` |
-| `/health` returns `index_loaded=false` | init container didn't run or failed | `kubectl -n ai-learning describe pod ...`; check `initContainerStatuses` |
-| Pipeline hangs on `k3s ctr import` | sudo password prompt | apply the sudoers entry in step 3 above |
-| SSH task fails with permission denied | public key not in `~/.ssh/authorized_keys` | re-run the upload command from `setup-ssh-windows.ps1` |
-| `kubectl: command not found` over SSH | k3s installs it at `/usr/local/bin`, not in dockeroot PATH | use full path `/usr/local/bin/kubectl` or set PATH in `~/.bashrc` |
-| `Forbidden` on apply | wrong `KUBECONFIG` | `export KUBECONFIG=$HOME/.kube/config` (set up by bootstrap script) |
-| Cannot reach `10.0.99.51:30080` from laptop | firewall on the k3s host | check `firewalld`/`ufw`; `nc -zv 10.0.99.51 30080` |
+| ArgoCD shows `Unknown` / `repository not accessible` | PAT secret missing or expired | re-run `scripts/argocd-bootstrap.sh` with a fresh `ADO_PAT` |
+| `ImagePullBackOff` after pipeline run | image not imported into containerd | check pipeline SSH step output; verify `sudo k3s ctr images ls \| grep ai-learning` |
+| `/health` returns `index_loaded=false` | init container failed | `kubectl -n ai-learning describe pod ...` and look at `initContainerStatuses` |
+| `/ai-learning/...` returns 404 from Kong | Ingress not applied or wrong path | `kubectl -n ai-learning get ingress`; ArgoCD must show app Healthy |
+| Pipeline can't push | Build Service lacks Contribute on the repo | grant in Project Settings (see step 4) |
+| Pipeline re-triggers in a loop | `[skip ci]` token missing from commit msg | the script includes both `[skip ci]` and `***NO_CI***`; do not remove them |
+| `Forbidden` on kubectl over SSH | wrong KUBECONFIG | `scripts/k3s-bootstrap.sh` sets `~/.kube/config` for `dockeroot` |
+| Can't reach `10.0.99.51` from laptop | corporate firewall blocks all but SSH | use `scripts/k3s-tunnel.sh` (localhost:8080 -> Kong, localhost:6443 -> kube API) |
 
 ## Security notes
 
-- `docs/creds.md` contains a real Azure OpenAI key. It is gitignored and dockerignored, but
-  rotate the key once it has been shared via the assignment.
-- The SSH password `dockeroot` (literal) should also be rotated as soon as key-based auth is
-  verified working.
-- The pipeline never echoes `AZURE_OPENAI_API_KEY`; Azure DevOps masks secret variables in
-  task output. Do not print it from inline scripts.
-- The container runs as a non-root user (`appuser`, uid 1000). The k8s `securityContext`
-  enforces `runAsNonRoot: true`.
+- `docs/creds.md` holds the ADO PAT and the Azure OpenAI key. The file is git+docker-ignored,
+  but rotate both credentials once the assignment is delivered. The cluster keeps its own copies
+  in two Secrets:
+  - `ai-argocd/repo-ai-learning` (PAT used by ArgoCD)
+  - `ai-learning/azure-openai`   (Azure OpenAI key used by the pod)
+- The pipeline pushes back to git using `$(System.AccessToken)` — the ADO build identity, NOT a
+  PAT. Rotating the user PAT does not affect the pipeline.
+- The container runs as non-root (uid 1000). `securityContext.runAsNonRoot: true` is enforced.
+- ArgoCD's `ai-learning` AppProject is scoped to this repo and to namespace `ai-learning` only,
+  so an accidental Application pointing somewhere else cannot escalate.

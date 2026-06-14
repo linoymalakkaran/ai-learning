@@ -1,0 +1,20 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: ai-learning
+  namespace: ai-argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  description: AI Learning Assistant (algebra RAG)
+  sourceRepos:
+    - https://dev.azure.com/abudhabiports/AI%20Native%20Initiative/_git/ai-learning
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: ai-learning
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - group: "*"
+      kind: "*"

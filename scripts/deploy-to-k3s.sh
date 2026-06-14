@@ -1,36 +1,32 @@
 #!/usr/bin/env bash
-# Deploy the AI Learning Assistant to a k3s cluster over SSH.
+# Manual deploy of ai-learning-assistant to k3s (fallback when ArgoCD/the pipeline
+# is unavailable, or for the very first bootstrap).
 #
-# Designed to be called from an Azure Pipeline OR run by hand from any machine
-# that has docker, ssh, scp, and network reachability to the k3s node.
+# It does the SAME thing the pipeline does, except it applies the kustomize overlay
+# directly with kubectl instead of pushing a tag bump for ArgoCD to sync.
 #
 # Required env:
-#   K3S_HOST        - hostname or IP of the k3s node, e.g. 10.0.99.51
-#   K3S_USER        - SSH user on the k3s node, e.g. dockeroot
-#   IMAGE_TAG       - tag for this build, e.g. 42 or "main-abc1234"
+#   K3S_HOST     - default 10.0.99.51
+#   K3S_USER     - default dockeroot
+#   OVERLAY      - default qa  (k8s/overlays/<OVERLAY>)
+#   IMAGE_TAG    - default dev-<timestamp>
 #
-# Optional env:
-#   SSH_KEY                 - path to private key (default: $HOME/.ssh/id_ed25519)
-#   IMAGE_NAME              - default: ai-learning-assistant
-#   NAMESPACE               - default: ai-learning
-#   REMOTE_TMP              - default: /tmp/ai-learning-deploy
-#   AZURE_OPENAI_API_KEY    - if set, creates/updates the secret on the cluster
-#   LLM_PROVIDER            - if "azure_openai", patches the configmap to flip mode
-#   SKIP_BUILD              - if "1", skip docker build (assumes image already loaded on node)
-#
-# Exit non-zero on any error.
+# Optional:
+#   SSH_KEY      - default $HOME/.ssh/id_ed25519_k3s
+#   SKIP_BUILD   - if "1", skip docker build (assumes image already imported)
+#   SKIP_APPLY   - if "1", skip kubectl apply (only build+import; useful when ArgoCD owns sync)
 
 set -euo pipefail
 
-: "${K3S_HOST:?K3S_HOST is required}"
-: "${K3S_USER:?K3S_USER is required}"
-: "${IMAGE_TAG:?IMAGE_TAG is required}"
-
-SSH_KEY="${SSH_KEY:-$HOME/.ssh/id_ed25519}"
+K3S_HOST="${K3S_HOST:-10.0.99.51}"
+K3S_USER="${K3S_USER:-dockeroot}"
+OVERLAY="${OVERLAY:-qa}"
 IMAGE_NAME="${IMAGE_NAME:-ai-learning-assistant}"
-NAMESPACE="${NAMESPACE:-ai-learning}"
+IMAGE_TAG="${IMAGE_TAG:-dev-$(date +%s)}"
+SSH_KEY="${SSH_KEY:-$HOME/.ssh/id_ed25519_k3s}"
 REMOTE_TMP="${REMOTE_TMP:-/tmp/ai-learning-deploy}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
+SKIP_APPLY="${SKIP_APPLY:-0}"
 
 IMAGE_REF="${IMAGE_NAME}:${IMAGE_TAG}"
 TAR_FILE="${IMAGE_NAME}-${IMAGE_TAG}.tar"
@@ -39,84 +35,53 @@ SSH_OPTS=(-i "$SSH_KEY" -o StrictHostKeyChecking=accept-new -o BatchMode=yes)
 SCP_OPTS=("${SSH_OPTS[@]}")
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-K8S_DIR="${REPO_ROOT}/k8s"
+OVERLAY_DIR="${REPO_ROOT}/k8s/overlays/${OVERLAY}"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
-echo "==> using image ${IMAGE_REF}"
+[[ -d "$OVERLAY_DIR" ]] || { echo "overlay not found: $OVERLAY_DIR" >&2; exit 1; }
+
+echo "==> using image ${IMAGE_REF}, overlay ${OVERLAY}"
 
 if [[ "$SKIP_BUILD" != "1" ]]; then
   echo "==> docker build"
-  docker build -t "$IMAGE_REF" "$REPO_ROOT"
+  docker build -t "$IMAGE_REF" -t "${IMAGE_NAME}:${OVERLAY}" "$REPO_ROOT"
 
   echo "==> docker save -> ${WORK_DIR}/${TAR_FILE}"
   docker save "$IMAGE_REF" -o "${WORK_DIR}/${TAR_FILE}"
-fi
 
-echo "==> rendering manifests with image tag"
-mkdir -p "${WORK_DIR}/k8s"
-cp "${K8S_DIR}"/*.yaml "${WORK_DIR}/k8s/"
-# Escape & and / for sed
-ESCAPED_IMAGE="$(printf '%s\n' "$IMAGE_REF" | sed -e 's/[\/&]/\\&/g')"
-sed -i.bak "s/__IMAGE__/${ESCAPED_IMAGE}/g" "${WORK_DIR}/k8s/deployment.yaml"
-rm -f "${WORK_DIR}/k8s/deployment.yaml.bak"
-# secret.example.yaml is a template — exclude it from apply
-rm -f "${WORK_DIR}/k8s/secret.example.yaml"
-
-echo "==> preparing remote working directory ${REMOTE_TMP}"
-ssh "${SSH_OPTS[@]}" "${K3S_USER}@${K3S_HOST}" "mkdir -p ${REMOTE_TMP}/k8s && rm -f ${REMOTE_TMP}/*.tar"
-
-if [[ "$SKIP_BUILD" != "1" ]]; then
-  echo "==> scp image tarball"
+  echo "==> scp + ctr import"
+  ssh "${SSH_OPTS[@]}" "${K3S_USER}@${K3S_HOST}" "mkdir -p ${REMOTE_TMP} && rm -f ${REMOTE_TMP}/*.tar"
   scp "${SCP_OPTS[@]}" "${WORK_DIR}/${TAR_FILE}" "${K3S_USER}@${K3S_HOST}:${REMOTE_TMP}/${TAR_FILE}"
-
-  echo "==> importing image into k3s containerd"
   ssh "${SSH_OPTS[@]}" "${K3S_USER}@${K3S_HOST}" "sudo k3s ctr images import ${REMOTE_TMP}/${TAR_FILE}"
 fi
 
-echo "==> scp manifests"
-scp "${SCP_OPTS[@]}" -r "${WORK_DIR}/k8s/." "${K3S_USER}@${K3S_HOST}:${REMOTE_TMP}/k8s/"
+if [[ "$SKIP_APPLY" == "1" ]]; then
+  echo "==> SKIP_APPLY=1 set; leaving manifest apply to ArgoCD."
+  exit 0
+fi
 
-REMOTE_SCRIPT=$(cat <<'EOS'
+echo "==> rendering overlay locally (kubectl kustomize)"
+mkdir -p "${WORK_DIR}/render"
+python3 - "$OVERLAY_DIR/kustomization.yaml" "$IMAGE_TAG" <<'PY'
+import pathlib, re, sys
+p = pathlib.Path(sys.argv[1]); tag = sys.argv[2]
+t = p.read_text()
+p.write_text(re.sub(r'(?m)^(\s*newTag:\s*).*$', rf'\g<1>{tag}', t))
+PY
+
+scp "${SCP_OPTS[@]}" -r "$REPO_ROOT/k8s" "${K3S_USER}@${K3S_HOST}:${REMOTE_TMP}/k8s-src"
+
+ssh "${SSH_OPTS[@]}" "${K3S_USER}@${K3S_HOST}" bash <<EOS
 set -euo pipefail
-cd "${REMOTE_TMP}/k8s"
-
-kubectl get ns ai-learning >/dev/null 2>&1 || kubectl apply -f namespace.yaml
-
-# Manage the Azure OpenAI key. Only updates if AZURE_OPENAI_API_KEY is set.
-if [[ -n "${AZURE_OPENAI_API_KEY:-}" ]]; then
-  kubectl -n ai-learning create secret generic ai-learning-secrets \
-    --from-literal=AZURE_OPENAI_API_KEY="${AZURE_OPENAI_API_KEY}" \
-    --dry-run=client -o yaml | kubectl apply -f -
-fi
-
-# Optional config flip
-if [[ -n "${LLM_PROVIDER:-}" ]]; then
-  kubectl -n ai-learning patch configmap ai-learning-config \
-    --type merge -p "{\"data\":{\"LLM_PROVIDER\":\"${LLM_PROVIDER}\"}}" || true
-fi
-
-kubectl apply -f configmap.yaml
-kubectl apply -f deployment.yaml
-kubectl apply -f service.yaml
-
-# Force a fresh pull-and-pod-restart so the new image is picked up even when
-# the tag did not change (e.g. local builds reusing :latest).
+export KUBECONFIG=\$HOME/.kube/config
+kubectl apply -k ${REMOTE_TMP}/k8s-src/overlays/${OVERLAY}
 kubectl -n ai-learning rollout restart deploy/ai-learning-assistant
 kubectl -n ai-learning rollout status deploy/ai-learning-assistant --timeout=180s
-
-echo "---- pods ----"
-kubectl -n ai-learning get pods -o wide
-echo "---- service ----"
-kubectl -n ai-learning get svc ai-learning-assistant
+kubectl -n ai-learning get all
 EOS
-)
 
-echo "==> applying manifests on remote"
-ssh "${SSH_OPTS[@]}" "${K3S_USER}@${K3S_HOST}" \
-  "REMOTE_TMP='${REMOTE_TMP}' AZURE_OPENAI_API_KEY='${AZURE_OPENAI_API_KEY:-}' LLM_PROVIDER='${LLM_PROVIDER:-}' bash -s" <<< "$REMOTE_SCRIPT"
-
-echo "==> smoke test"
-ssh "${SSH_OPTS[@]}" "${K3S_USER}@${K3S_HOST}" "curl -fsS http://localhost:30080/health || (kubectl -n ai-learning logs deploy/ai-learning-assistant --tail=80 && exit 1)"
-
-echo "==> done. Reach the API at: http://${K3S_HOST}:30080/health"
+echo "==> smoke test (server-side)"
+ssh "${SSH_OPTS[@]}" "${K3S_USER}@${K3S_HOST}" "curl -fsS http://10.0.99.51/ai-learning/health || curl -fsS http://localhost:30080/health"
+echo
+echo "==> done. From laptop use:  bash scripts/k3s-tunnel.sh  then  curl http://localhost:8080/health"
