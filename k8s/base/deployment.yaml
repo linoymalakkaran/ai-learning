@@ -58,15 +58,13 @@ spec:
           envFrom:
             - configMapRef:
                 name: ai-learning-config
-          env:
-            # Optional: pulled from the secret only if it exists. The deployment
-            # still starts fine in deterministic mode without the secret.
-            - name: AZURE_OPENAI_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: azure-openai
-                  key: AZURE_OPENAI_API_KEY
-                  optional: true
+            # Azure OpenAI key + endpoint are injected by the pipeline
+            # from the ADO 'k3s' variable group (see SyncSecrets stage).
+            # Optional so the pod still starts in deterministic mode
+            # when the Secret has not been provisioned yet.
+            - secretRef:
+                name: azure-openai
+                optional: true
           readinessProbe:
             httpGet:
               path: /health

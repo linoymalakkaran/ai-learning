@@ -4,9 +4,13 @@
 # Build pattern aligned with the Orbit Platform pipeline:
 #   - Self-hosted agent pool "Docker" (capability: docker-worker-agent = true)
 #   - Variable group "k3s" provides:
-#       harbor_login_server, harbor_user, harbor_pass, ADO_PAT
+#       harbor_login_server, harbor_user, harbor_pass, ADO_PAT,
+#       k3s_server_password, azure_openai_endpoint, azure_openai_api_key
 #   - Image pushed to Harbor: <harbor_login_server>/ai.native/ai-learning-assistant
-#   - Pipeline bumps `newTag:` in k8s/overlays/qa/kustomization.yaml and
+#   - Stage SyncSecrets SSHes to the k3s node and refreshes the
+#     `azure-openai` Secret (key + endpoint) in the `ai-learning` namespace
+#     from the variable group, then triggers a rolling restart.
+#   - Stage Deploy bumps `newTag:` in k8s/overlays/qa/kustomization.yaml and
 #     commits back to the qa branch with `[skip ci]`. ArgoCD (application
 #     `ai-learning-qa` in namespace `ai-argocd`) is the only thing that
 #     touches the cluster.
@@ -49,7 +53,8 @@ pool:
 
 variables:
   # ADO Library -> Variable groups -> k3s
-  #   harbor_login_server, harbor_user, harbor_pass, ADO_PAT
+  #   harbor_login_server, harbor_user, harbor_pass, ADO_PAT,
+  #   k3s_server_password, azure_openai_endpoint, azure_openai_api_key
   - group: k3s
   - name: harbor_project
     value: ai.native
@@ -104,9 +109,72 @@ stages:
         HARBOR_USER: $(harbor_user)
         HARBOR_PASS: $(harbor_pass)
 
+- stage: SyncSecrets
+  displayName: 'Sync azure-openai Secret -> k3s'
+  dependsOn: []
+  condition: |
+    and(
+      not(canceled()),
+      eq(variables['Build.SourceBranch'], 'refs/heads/qa')
+    )
+  jobs:
+  - job: SyncSecrets
+    displayName: 'kubectl apply azure-openai Secret from k3s variable group'
+    steps:
+    - checkout: none
+
+    - bash: |
+        set -euo pipefail
+
+        K3S_USER="dockeroot"
+        K3S_HOST="10.0.99.51"
+        export SSHPASS="${K3S_SSH_PASSWORD}"
+
+        # Make sure sshpass is on the agent; otherwise fall back to a docker image.
+        if ! command -v sshpass >/dev/null 2>&1; then
+          echo "==> sshpass missing on agent; trying apt-get"
+          sudo -n apt-get update -qq 2>/dev/null && \
+            sudo -n apt-get install -y -qq sshpass 2>/dev/null || \
+            echo "==> apt-get install failed; will use docker fallback"
+        fi
+
+        # run_ssh "<remote command>" — uses sshpass if available, otherwise docker.
+        run_ssh() {
+          local cmd="$1"
+          if command -v sshpass >/dev/null 2>&1; then
+            sshpass -e ssh \
+              -o StrictHostKeyChecking=no \
+              -o UserKnownHostsFile=/dev/null \
+              "${K3S_USER}@${K3S_HOST}" "$cmd"
+          else
+            docker run --rm -e SSHPASS \
+              ghcr.io/anchorfree/sshpass:latest \
+              sshpass -e ssh \
+              -o StrictHostKeyChecking=no \
+              -o UserKnownHostsFile=/dev/null \
+              "${K3S_USER}@${K3S_HOST}" "$cmd"
+          fi
+        }
+
+        echo "==> apply azure-openai Secret (key + endpoint) to ai-learning ns"
+        run_ssh "kubectl -n ai-learning create secret generic azure-openai \
+          --from-literal=AZURE_OPENAI_API_KEY='${AZURE_OPENAI_API_KEY}' \
+          --from-literal=AZURE_OPENAI_ENDPOINT='${AZURE_OPENAI_ENDPOINT}' \
+          --dry-run=client -o yaml | kubectl apply -f -"
+
+        echo "==> rolling restart so envFrom rebinds against new Secret values"
+        run_ssh "kubectl -n ai-learning rollout restart deployment ai-learning-assistant || true"
+      displayName: 'Apply Secret & rollout restart'
+      env:
+        K3S_SSH_PASSWORD: $(k3s_server_password)
+        AZURE_OPENAI_API_KEY: $(azure_openai_api_key)
+        AZURE_OPENAI_ENDPOINT: $(azure_openai_endpoint)
+
 - stage: Deploy
   displayName: 'Update qa overlay -> ArgoCD auto-sync'
-  dependsOn: Build
+  dependsOn:
+    - Build
+    - SyncSecrets
   condition: |
     and(
       succeeded(),

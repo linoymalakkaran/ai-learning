@@ -6,4 +6,7 @@ data:
   APP_ENV: "kubernetes"
   LLM_PROVIDER: "azure_openai"
   AZURE_OPENAI_MODEL: "gpt-5.2-codex"
-  AZURE_OPENAI_ENDPOINT: "https://az-aicodex-uaen-openai.openai.azure.com/openai/responses?api-version=2025-04-01-preview"
+  # AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_KEY come from the
+  # 'azure-openai' Secret, injected by the pipeline SyncSecrets stage
+  # from the ADO 'k3s' variable group.
+
