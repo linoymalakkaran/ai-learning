@@ -1,140 +1,171 @@
-# Azure Pipelines: build + GitOps push for ai-learning-assistant (QA environment).
+# =============================================================================
+# azure-pipelines.yml - ai-learning-assistant (qa-branch GitOps)
+#
+# Build pattern aligned with the Orbit Platform pipeline:
+#   - Self-hosted agent pool "Docker" (capability: docker-worker-agent = true)
+#   - Variable group "k3s" provides:
+#       harbor_login_server, harbor_user, harbor_pass, ADO_PAT
+#   - Image pushed to Harbor: <harbor_login_server>/ai.native/ai-learning-assistant
+#   - Pipeline bumps `newTag:` in k8s/overlays/qa/kustomization.yaml and
+#     commits back to the qa branch with `[skip ci]`. ArgoCD (application
+#     `ai-learning-qa` in namespace `ai-argocd`) is the only thing that
+#     touches the cluster.
 #
 # Trigger:
-#   Anything merged to the 'qa' branch (markdown/docs changes are ignored).
-#
-# Flow:
-#   1. Build docker image, tag qa-<BuildId>.
-#   2. Save as tarball, scp to the k3s node, import into k3s containerd
-#      (no container registry needed -- single-node k3s).
-#   3. Patch k8s/overlays/qa/kustomization.yaml with the new image tag.
-#   4. Commit + push the patch back to the 'qa' branch using System.AccessToken.
-#   5. ArgoCD (app: ai-learning-qa, in cluster ai-argocd) detects the commit and syncs.
-#
-# Required Azure DevOps configuration (one-time):
-#   - Self-hosted agent pool with docker, ssh, scp, bash, git, python3.
-#   - SSH service connection named 'k3s-server' (host 10.0.99.51, user dockeroot,
-#     private key from ~/.ssh/id_ed25519_k3s on the laptop).
-#   - Project 'Build Service' identity must have 'Contribute' permission on this
-#     repo (Project Settings -> Repositories -> Security).
+#   Any push to the `qa` branch (markdown / plan / postman / tests excluded).
+#   The auto-generated bump commit carries `[skip ci]` so it cannot loop.
+# =============================================================================
 
 trigger:
+  batch: true
   branches:
     include:
       - qa
   paths:
+    include:
+      - app/**
+      - cli/**
+      - docs/**
+      - k8s/base/**
+      - k8s/overlays/qa/**
+      - Dockerfile
+      - pyproject.toml
+      - azure-pipelines.yml
     exclude:
       - "**/*.md"
-      - docs/**
       - plan/**
       - architecture/**
       - shell-test/**
       - postman/**
+      - tests/**
+      - eval/**
 
 pr: none
 
+pool:
+  name: Docker
+  demands:
+    - docker-worker-agent -equals true
+
 variables:
-  - name: AGENT_POOL
-    value: Default
-  - name: IMAGE_NAME
+  # ADO Library -> Variable groups -> k3s
+  #   harbor_login_server, harbor_user, harbor_pass, ADO_PAT
+  - group: k3s
+  - name: harbor_project
+    value: ai.native
+  - name: service_name
     value: ai-learning-assistant
-  - name: IMAGE_TAG
-    value: qa-$(Build.BuildId)
-  - name: SSH_SERVICE_CONNECTION
-    value: k3s-server
-  - name: REMOTE_TMP
-    value: /tmp/ai-learning-deploy
-  - name: GIT_USER_EMAIL
-    value: ado-build@adports.local
-  - name: GIT_USER_NAME
-    value: Azure Pipelines (ai-learning)
+  - name: kustomization_path
+    value: k8s/overlays/qa/kustomization.yaml
+  - name: major
+    value: '1'
+  - name: minor
+    value: '0'
+  - name: patch
+    value: $[counter(format('{0}.{1}', variables['major'], variables['minor']), 0)]
+  - name: shortSha
+    value: $[substring(variables['Build.SourceVersion'], 0, 7)]
+  - name: imageTag
+    value: 'v$(major).$(minor).$(patch)-$(shortSha)'
 
 stages:
-  - stage: BuildAndPush
-    displayName: Build, import, bump qa overlay
-    jobs:
-      - job: BuildJob
-        displayName: docker build + import + git push
-        pool:
-          name: $(AGENT_POOL)
-        steps:
-          - checkout: self
-            persistCredentials: true
-            fetchDepth: 1
-            clean: true
+- stage: Build
+  displayName: 'Build & push ai-learning-assistant'
+  jobs:
+  - job: Build
+    displayName: 'docker build -> harbor push'
+    steps:
+    - checkout: self
+      fetchDepth: 1
 
-          - script: |
-              set -euo pipefail
-              git --version
-              docker version --format '{{.Server.Version}}'
-              ssh -V 2>&1
-              python3 --version
-            displayName: agent tool check
+    - bash: |
+        set -e
+        DOCKER_CONFIG=$(mktemp -d); export DOCKER_CONFIG
+        trap 'rm -rf "$DOCKER_CONFIG"' EXIT
 
-          - script: |
-              set -euo pipefail
-              docker build \
-                -t $(IMAGE_NAME):$(IMAGE_TAG) \
-                -t $(IMAGE_NAME):qa \
-                .
-              docker images | grep $(IMAGE_NAME) | head -5
-            displayName: docker build
+        REG="$(harbor_login_server)/$(harbor_project)"
+        IMAGE="${REG}/$(service_name):$(imageTag)"
 
-          - script: |
-              set -euo pipefail
-              mkdir -p $(Build.ArtifactStagingDirectory)
-              docker save $(IMAGE_NAME):$(IMAGE_TAG) \
-                -o $(Build.ArtifactStagingDirectory)/$(IMAGE_NAME)-$(IMAGE_TAG).tar
-              ls -lh $(Build.ArtifactStagingDirectory)
-            displayName: docker save -> tarball
+        echo "==> docker login $(harbor_login_server)"
+        echo "${HARBOR_PASS}" | docker login "$(harbor_login_server)" \
+          -u "${HARBOR_USER}" --password-stdin
 
-          - task: CopyFilesOverSSH@0
-            displayName: scp image tarball to k3s node
-            inputs:
-              sshEndpoint: $(SSH_SERVICE_CONNECTION)
-              sourceFolder: $(Build.ArtifactStagingDirectory)
-              contents: "**/*.tar"
-              targetFolder: $(REMOTE_TMP)
-              cleanTargetFolder: true
-              overwrite: true
-              flattenFolders: true
+        echo "==> docker build -> ${IMAGE}"
+        docker build --no-cache --pull -t "${IMAGE}" -f Dockerfile .
 
-          - task: SSH@0
-            displayName: k3s ctr images import
-            inputs:
-              sshEndpoint: $(SSH_SERVICE_CONNECTION)
-              runOptions: inline
-              inline: |
-                set -euo pipefail
-                TAR=$(ls $(REMOTE_TMP)/*.tar | head -n1)
-                echo "importing $TAR"
-                sudo k3s ctr images import "$TAR"
-                sudo k3s ctr images ls -q | grep ai-learning-assistant | head -3
+        echo "==> docker push ${IMAGE}"
+        docker push "${IMAGE}"
 
-          - script: |
-              set -euo pipefail
-              cd $(Build.SourcesDirectory)
-              python3 - <<'PY'
-              import os, pathlib, re
-              tag = os.environ['IMAGE_TAG']
-              p = pathlib.Path('k8s/overlays/qa/kustomization.yaml')
-              t = p.read_text()
-              new = re.sub(r'(?m)^(\s*newTag:\s*).*$', rf'\g<1>{tag}', t)
-              p.write_text(new)
-              print(new)
-              PY
+        docker rmi "${IMAGE}" 2>/dev/null || true
+        docker image prune -f 2>/dev/null || true
+        docker logout "$(harbor_login_server)" 2>/dev/null || true
+      displayName: 'Build & push'
+      env:
+        HARBOR_USER: $(harbor_user)
+        HARBOR_PASS: $(harbor_pass)
 
-              git config user.email "$(GIT_USER_EMAIL)"
-              git config user.name "$(GIT_USER_NAME)"
-              git add k8s/overlays/qa/kustomization.yaml
-              if git diff --cached --quiet; then
-                echo "no change to commit (image tag identical)"
-                exit 0
-              fi
-              git commit -m "ci(qa): bump image to $(IMAGE_TAG) [skip ci] ***NO_CI***"
-              git push origin HEAD:refs/heads/qa
-              echo "==> ArgoCD will pick up the commit on its next refresh."
-            displayName: commit new image tag to qa branch
-            env:
-              IMAGE_TAG: $(IMAGE_TAG)
-              SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+- stage: Deploy
+  displayName: 'Update qa overlay -> ArgoCD auto-sync'
+  dependsOn: Build
+  condition: |
+    and(
+      succeeded(),
+      eq(variables['Build.SourceBranch'], 'refs/heads/qa')
+    )
+  jobs:
+  - job: UpdateManifest
+    displayName: 'Bump newTag in qa overlay & push'
+    steps:
+    - checkout: self
+      persistCredentials: true
+      fetchDepth: 0
+
+    - bash: |
+        set -e
+        TAG="$(imageTag)"
+        FILE="$(kustomization_path)"
+
+        echo "==> bumping newTag in $FILE -> $TAG"
+        python3 - <<PY
+        import pathlib, re
+        p = pathlib.Path("$FILE")
+        t = p.read_text()
+        new = re.sub(r'(?m)^(\s*newTag:\s*).*$', rf'\g<1>{"$TAG"}', t)
+        if new == t:
+            raise SystemExit("ERROR: newTag line not found in " + str(p))
+        p.write_text(new)
+        print(new)
+        PY
+
+        git config user.email "ai-learning-pipeline@adports.ae"
+        git config user.name "ai-learning Pipeline"
+
+        git add "$FILE"
+        if git diff --cached --quiet; then
+          echo "no change to commit (image tag already $TAG)"
+          exit 0
+        fi
+
+        git commit -m "deploy(qa): bump image to ${TAG} [skip ci]"
+
+        rm -rf .git/rebase-merge .git/rebase-apply || true
+
+        PUSH_URL="https://pat:${ADO_PAT}@dev.azure.com/abudhabiports/AI%20Native%20Initiative/_git/ai-learning"
+
+        for i in 1 2 3 4 5; do
+          git fetch origin qa
+          if git rebase origin/qa && git push "$PUSH_URL" HEAD:qa; then
+            echo "push succeeded on attempt $i"
+            exit 0
+          fi
+          echo "push attempt $i failed; cleaning and retrying"
+          git rebase --abort 2>/dev/null || true
+          rm -rf .git/rebase-merge .git/rebase-apply || true
+          sleep $((i * 3))
+        done
+
+        echo "##[error]giving up after 5 push attempts"
+        exit 1
+      displayName: 'Bump tag & git push qa'
+      env:
+        ADO_PAT: $(ADO_PAT)
