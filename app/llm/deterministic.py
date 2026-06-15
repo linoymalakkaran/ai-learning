@@ -23,10 +23,6 @@ class DeterministicClient:
 
         top = request.contexts[0]
         snippet = " ".join(top.text.split())[:240]
-        body = (
-            f"Based on the textbook section '{top.section}' (page {top.page}), "
-            f"here is what applies to your question: {snippet} "
-            f"This explains the method you can follow step by step. [{top.tag}]"
-        )
+        body = f"{snippet} [{top.tag}]"
         cited = _TAG_RE.findall(body)
         return AnswerResult(answer=body, cited_tags=cited, raw_text=body)

@@ -8,17 +8,36 @@ LLM grounded in real page-level citations, refusing unsafe and dishonesty reques
 
 ## High-Level Flow
 
-```
-PDF -> parser -> sectioner -> chunker -> chunks.jsonl + bm25.pkl
-                                              |
-HTTP /ask --> safety classifier --> retriever --> threshold gate --> LLM --> citation validator --> response
-                                                                                                |
-                                                                                                v
-                                                                                       logs/quality.jsonl
+```mermaid
+flowchart TB
+    subgraph Ingestion["One-time ingestion (CLI or POST /ingest)"]
+        PDF[A Quick Algebra Review.pdf<br/>31 pages] --> P[parser<br/>pypdf]
+        P --> S[sectioner<br/>TOC + alias table]
+        S --> C[chunker<br/>~2200 chars + 350 overlap]
+        C --> CJ[(chunks.jsonl)]
+        C --> BP[(bm25.pkl)]
+    end
+    subgraph Query["Per-request query path (POST /ask)"]
+        Q[Question] --> SC[Safety classifier]
+        SC -->|in_scope| R[BM25 retriever]
+        SC -->|refused / off_topic| RR[Canned refusal]
+        R --> TG{Threshold gate<br/>score + coverage}
+        TG -->|fail| IC[insufficient_context]
+        TG -->|pass| L[LLM<br/>deterministic OR azure_openai]
+        L --> CV[Citation validator<br/>drop unknown tags]
+        CV -->|no valid tag| IC
+        CV -->|valid tags| RESP[AskResponse + sources]
+    end
+    CJ --> R
+    BP --> R
+    RR --> QL[(logs/quality.jsonl)]
+    IC --> QL
+    RESP --> QL
 ```
 
-See [architecture/system-architecture.drawio](architecture/system-architecture.drawio) for the
-visual version.
+A visual version is also available at
+[architecture/system-architecture.drawio](architecture/system-architecture.drawio)
+(open with [draw.io](https://app.diagrams.net/) or the VS Code extension).
 
 ## Design Choices and Trade-offs
 
@@ -136,9 +155,7 @@ One `Settings` class in `app/config.py` using `pydantic-settings`. No module rea
 directly. `extra="ignore"` so the build doesn't fail when extra env vars are present (compose
 sometimes injects platform-specific ones).
 
-## Repository Layout (Standards)
-
-Aligned with the canonical tree in [plan/09-engineering-standards-and-folder-structure.md](plan/09-engineering-standards-and-folder-structure.md):
+## Repository Layout
 
 ```
 app/
@@ -157,7 +174,7 @@ tests/
 ```
 
 Code conventions: ruff (lint + format), mypy strict on `app` and `cli`, pytest with
-`unit` / `integration` split. See Phase 09 of the plan for the full list.
+`unit` / `integration` split. Configuration lives in [pyproject.toml](pyproject.toml).
 
 ## Failure Modes and Responses
 
@@ -194,13 +211,13 @@ visible in `logs/quality.jsonl` for the operator.
 
 - **Docker Desktop first.** Multi-stage build, non-root user, healthcheck on `/health`, bind
   mounts for `docs/` (read-only), `index/`, `logs/`.
-- **Kubernetes later.** Plan in [plan/08-kubernetes-deployment-plan.md](plan/08-kubernetes-deployment-plan.md):
-  Deployment + Service + ConfigMap + Secret (`OPENAI_API_KEY` only), PVCs for index/logs,
-  Job for ingestion.
+- **Kubernetes later.** Optional GitOps deployment is included under [k8s/](k8s/) +
+  [argocd/](argocd/) + [azure-pipelines.yml](azure-pipelines.yml). Deployment + Service +
+  ConfigMap + Secret (`AZURE_OPENAI_API_KEY` only), PVCs for index/logs. See
+  [docs/k3s-deployment.md](docs/k3s-deployment.md) for the full runbook.
 
 ## Tests and Evaluation
 
 - 31 tests across unit and integration. All pass without an API key (deterministic mode).
 - Eval script (`eval/run_eval.py`) walks 7 fixture categories: in-scope exact, paraphrase,
   concept, off-topic, unsafe, dishonesty, insufficient-context. Exits non-zero on failure.
-- Definition of Done in [plan/10-requirements-traceability-and-definition-of-done.md](plan/10-requirements-traceability-and-definition-of-done.md).

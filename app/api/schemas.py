@@ -16,15 +16,6 @@ SafetyStatus = Literal[
     "off_topic",
 ]
 
-GradeLevel = Literal[
-    "grade_6",
-    "grade_7",
-    "grade_8",
-    "grade_9",
-    "grade_10",
-    "unspecified",
-]
-
 _STUDENT_ID_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 
 
@@ -35,7 +26,11 @@ class AskRequest(BaseModel):
         ..., description="Caller-supplied student identifier (1-64 chars, alnum/._-)."
     )
     question: str = Field(..., description="Student question, 1 to MAX_QUESTION_CHARS chars.")
-    grade_level: GradeLevel = Field(default="unspecified", description="Coarse grade band.")
+    grade_level: str = Field(
+        default="unspecified",
+        max_length=32,
+        description="Grade band, e.g. 'grade_8'. Free-form string; 'unspecified' is the default.",
+    )
 
     @field_validator("student_id")
     @classmethod

@@ -19,6 +19,15 @@ htmlcov/
 .env.*
 !.env.example
 
+# Defensive secret patterns - never commit any of these
+*.key
+*.pem
+*.pfx
+*secret*
+*credential*
+secrets/
+credentials/
+
 # Sensitive docs that must never ship
 docs/creds.md
 

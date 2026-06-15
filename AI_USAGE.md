@@ -13,10 +13,11 @@ Three rounds:
 
 1. **Analysis & architecture.** "Read the assignment PDF + the algebra PDF, propose a design,
    produce a drawio diagram + implementation plan." Output: `architecture/system-architecture.drawio`
-   and `architecture/implementation-plan.md`.
-2. **Phased plan.** "Create a `plan/` folder with phase-by-phase files. Docker first,
-   Kubernetes later. Include a code-standards file and a traceability matrix tied to the
-   assignment PDF." Output: `plan/00..10`.
+   and the [ARCHITECTURE.md](ARCHITECTURE.md) at the repo root.
+2. **Phased plan.** "Lay out a phase-by-phase implementation plan, code standards, and a
+   traceability matrix tied to the assignment PDF." The plan steered the build but was
+   removed from the submission to keep the deliverables focused on what the assignment asks
+   for.
 3. **Implementation.** "Build it phase by phase. Configure the supplied Azure OpenAI creds.
    Run tests and ingestion." Output: the full `app/`, `cli/`, `eval/`, `tests/` tree plus
    Docker assets.
