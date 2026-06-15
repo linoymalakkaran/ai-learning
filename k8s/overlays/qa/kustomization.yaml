@@ -23,4 +23,4 @@ patches:
 images:
   - name: ai-learning-assistant
     newName: KPDCSVTKG01-SYS.sys.maqta.ae/ai.native/ai-learning-assistant
-    newTag: v1.0.6-80b4b7a
+    newTag: v1.0.7-6025f29
