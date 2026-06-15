@@ -1,4 +1,4 @@
-.PHONY: help install lint format type test eval ingest run docker-build docker-up docker-test
+.PHONY: help install lint format type test test-report eval ingest run docker-build docker-up docker-test
 
 help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-15s %s\n", $$1, $$2}'
@@ -17,6 +17,9 @@ type: ## mypy strict
 
 test: ## run all tests in deterministic mode
 	pytest
+
+test-report: ## run tests and write HTML + coverage reports under reports/
+	pytest --html=reports/pytest-report.html --self-contained-html --cov=app --cov-report=html:reports/coverage --cov-report=term-missing
 
 eval: ## run eval fixtures
 	python -m eval.run_eval

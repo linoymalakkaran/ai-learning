@@ -13,6 +13,7 @@ build/
 .ruff_cache/
 .coverage
 htmlcov/
+reports/
 
 # Secrets and env files
 .env
