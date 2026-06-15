@@ -8,7 +8,7 @@ from typing import Literal
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-LLMProvider = Literal["deterministic", "azure_openai", "openai"]
+LLMProvider = Literal["deterministic", "azure_openai"]
 EmbeddingProvider = Literal["none", "local"]
 AppEnv = Literal["local", "test", "docker", "kubernetes"]
 
@@ -32,9 +32,6 @@ class Settings(BaseSettings):
     azure_openai_endpoint: str | None = None
     azure_openai_api_key: str | None = None
     azure_openai_model: str = "gpt-5.2-codex"
-
-    openai_api_key: str | None = None
-    openai_model: str = "gpt-4o-mini"
 
     embedding_provider: EmbeddingProvider = "none"
     retrieval_top_k: int = 5

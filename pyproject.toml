@@ -2,7 +2,7 @@
 name = "ai-learning-assistant"
 version = "0.1.0"
 description = "RAG-based AI learning assistant for the Algebra Review textbook"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.13"
 readme = "README.md"
 dependencies = [
   "fastapi>=0.115",
@@ -16,7 +16,6 @@ dependencies = [
 
 [project.optional-dependencies]
 embeddings = ["sentence-transformers>=3.0"]
-openai = ["openai>=1.40"]
 dev = [
   "pytest>=8",
   "pytest-asyncio>=0.23",

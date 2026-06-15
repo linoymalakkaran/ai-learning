@@ -4,7 +4,7 @@ help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-15s %s\n", $$1, $$2}'
 
 install: ## install dev deps into active venv
-	pip install -e ".[dev,openai]"
+	pip install -e ".[dev]"
 
 lint: ## ruff lint
 	ruff check .
