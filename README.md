@@ -67,7 +67,7 @@ tests/         unit + integration tests (pytest)
 docs/          The algebra PDF (bind-mounted read-only in Docker)
 index/         Generated artifacts: chunks.jsonl + bm25.pkl (gitignored)
 logs/          quality.jsonl (gitignored)
-architecture/  system-architecture.drawio
+architecture/  system-architecture.drawio + .png, system-flow.mmd + .png
 ```
 
 ## Prerequisites

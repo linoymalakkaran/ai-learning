@@ -10,10 +10,21 @@ LLM grounded in real page-level citations, refusing unsafe and dishonesty reques
 
 ![High-level flow: PDF ingestion + per-request /ask path](architecture/system-flow.png)
 
-Diagram source: [architecture/system-flow.mmd](architecture/system-flow.mmd) (Mermaid).
-A more detailed editable version is at
-[architecture/system-architecture.drawio](architecture/system-architecture.drawio)
-(open with [draw.io](https://app.diagrams.net/) or the VS Code extension).
+Mermaid source: [architecture/system-flow.mmd](architecture/system-flow.mmd) (regenerate command in the file header).
+
+A more detailed component view:
+
+![System architecture: ingestion, index store, query pipeline, safety gate, LLM, citation validator, quality log](architecture/system-architecture.png)
+
+Editable source: [architecture/system-architecture.drawio](architecture/system-architecture.drawio) (open with [draw.io](https://app.diagrams.net/) or the VS Code extension).
+Regenerate the PNG after edits:
+
+```bash
+docker run --rm -v "$PWD/architecture:/data" rlespinasse/drawio-export:latest \
+  -f png --width 1600 --border 10 /data
+mv architecture/export/system-architecture-System-Architecture.png architecture/system-architecture.png
+rmdir architecture/export
+```
 
 ## Design Choices and Trade-offs
 
