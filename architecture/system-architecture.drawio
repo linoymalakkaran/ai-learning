@@ -9,7 +9,7 @@
         <mxCell id="title" value="AI Learning Assistant &#8212; System Architecture" style="text;html=1;align=center;verticalAlign=middle;fontSize=20;fontStyle=1" vertex="1" parent="1">
           <mxGeometry x="400" y="15" width="700" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="subtitle" value="FastAPI &#183; Hybrid Retrieval (BM25 + Embeddings) &#183; Grounded Citations &#183; Pre-LLM Safety Gate &#183; Deterministic Mock Mode" style="text;html=1;align=center;verticalAlign=middle;fontSize=11;fontStyle=2;fontColor=#555555" vertex="1" parent="1">
+        <mxCell id="subtitle" value="FastAPI &#183; BM25 Retrieval + Double Gate (score &amp; coverage) &#183; Grounded Citations &#183; Pre-LLM Safety Gate &#183; Azure OpenAI or Deterministic Mock" style="text;html=1;align=center;verticalAlign=middle;fontSize=11;fontStyle=2;fontColor=#555555" vertex="1" parent="1">
           <mxGeometry x="300" y="55" width="900" height="20" as="geometry" />
         </mxCell>
 
@@ -37,25 +37,22 @@
         <mxCell id="i4" value="Section Detector&#xa;(TOC-anchored: 11 sections)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf" vertex="1" parent="1">
           <mxGeometry x="120" y="390" width="220" height="55" as="geometry" />
         </mxCell>
-        <mxCell id="i5" value="Chunker&#xa;~500 tok &#183; 80 overlap&#xa;never crosses sections" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf" vertex="1" parent="1">
+        <mxCell id="i5" value="Chunker&#xa;~2200 chars &#183; 350 overlap&#xa;stays within a page" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf" vertex="1" parent="1">
           <mxGeometry x="120" y="465" width="220" height="65" as="geometry" />
         </mxCell>
-        <mxCell id="i6" value="Indexer&#xa;BM25 + Embeddings&#xa;(MiniLM-L6-v2)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf" vertex="1" parent="1">
+        <mxCell id="i6" value="Indexer&#xa;BM25 (rank_bm25)&#xa;embedder Protocol = seam" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf" vertex="1" parent="1">
           <mxGeometry x="120" y="550" width="220" height="65" as="geometry" />
         </mxCell>
 
         <!-- Index Store container + children -->
         <mxCell id="store_c" value="Index files" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;verticalAlign=top;fontStyle=1;container=1;collapsible=0" vertex="1" parent="1">
-          <mxGeometry x="470" y="390" width="300" height="225" as="geometry" />
+          <mxGeometry x="470" y="390" width="300" height="170" as="geometry" />
         </mxCell>
-        <mxCell id="s1" value="chunks.jsonl&#xa;{id, page, section, text, char_span}" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#666666" vertex="1" parent="store_c">
-          <mxGeometry x="15" y="40" width="270" height="50" as="geometry" />
+        <mxCell id="s1" value="chunks.jsonl&#xa;{id, source_file, page, section,&#xa;text, char_start, char_end}" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#666666" vertex="1" parent="store_c">
+          <mxGeometry x="15" y="40" width="270" height="60" as="geometry" />
         </mxCell>
         <mxCell id="s2" value="bm25.pkl&#xa;(rank_bm25 sparse index)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#666666" vertex="1" parent="store_c">
-          <mxGeometry x="15" y="100" width="270" height="50" as="geometry" />
-        </mxCell>
-        <mxCell id="s3" value="embeddings.npy&#xa;(N x 384 float32)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#666666" vertex="1" parent="store_c">
-          <mxGeometry x="15" y="160" width="270" height="50" as="geometry" />
+          <mxGeometry x="15" y="110" width="270" height="50" as="geometry" />
         </mxCell>
 
         <!-- Logging / Eval -->
@@ -79,13 +76,13 @@
         <mxCell id="q3" value="Safety Classifier&#xa;{in_scope | unsafe | dishonesty | off_topic}" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00" vertex="1" parent="1">
           <mxGeometry x="900" y="290" width="280" height="55" as="geometry" />
         </mxCell>
-        <mxCell id="q4" value="Hybrid Retriever&#xa;BM25 &#8746; Embeddings  &#8594;  RRF fusion  &#8594;  top-k" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366" vertex="1" parent="1">
+        <mxCell id="q4" value="BM25 Retriever&#xa;rank_bm25  &#8594;  top-k + query coverage" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366" vertex="1" parent="1">
           <mxGeometry x="900" y="385" width="280" height="55" as="geometry" />
         </mxCell>
-        <mxCell id="q5" value="Threshold Gate&#xa;max_score &#8805; &#964; ?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00" vertex="1" parent="1">
+        <mxCell id="q5" value="Threshold Gate&#xa;score &#8805; &#964;  AND  coverage &#8805; &#961; ?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00" vertex="1" parent="1">
           <mxGeometry x="930" y="465" width="220" height="80" as="geometry" />
         </mxCell>
-        <mxCell id="q6" value="LLM Client  (Protocol)&#xa;OpenAIClient   |   DeterministicClient (mock)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656" vertex="1" parent="1">
+        <mxCell id="q6" value="LLM Client  (Protocol)&#xa;AzureOpenAIResponsesClient   |   DeterministicClient (mock)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656" vertex="1" parent="1">
           <mxGeometry x="900" y="570" width="280" height="60" as="geometry" />
         </mxCell>
         <mxCell id="q7" value="Citation Validator&#xa;drops uncited / invented  [Si]  tags" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366" vertex="1" parent="1">
@@ -99,8 +96,8 @@
         </mxCell>
 
         <!-- Branch nodes -->
-        <mxCell id="rf" value="Canned Refusal&#xa;safety_status =&#xa;unsafe | dishonesty" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450" vertex="1" parent="1">
-          <mxGeometry x="1240" y="290" width="180" height="55" as="geometry" />
+        <mxCell id="rf" value="Canned Refusal / Redirect&#xa;safety_status =&#xa;refused_unsafe | refused_dishonesty | off_topic" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450" vertex="1" parent="1">
+          <mxGeometry x="1240" y="290" width="180" height="70" as="geometry" />
         </mxCell>
         <mxCell id="ic" value="insufficient_context&#xa;(no LLM call)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450" vertex="1" parent="1">
           <mxGeometry x="1240" y="475" width="180" height="60" as="geometry" />
@@ -118,7 +115,7 @@
         <mxCell id="e_q12" style="endArrow=classic;html=1;rounded=0" edge="1" parent="1" source="q1" target="q2"><mxGeometry relative="1" as="geometry" /></mxCell>
         <mxCell id="e_q23" style="endArrow=classic;html=1;rounded=0" edge="1" parent="1" source="q2" target="q3"><mxGeometry relative="1" as="geometry" /></mxCell>
         <mxCell id="e_q34" value="in_scope" style="endArrow=classic;html=1;rounded=0;fontSize=10" edge="1" parent="1" source="q3" target="q4"><mxGeometry relative="1" as="geometry" /></mxCell>
-        <mxCell id="e_q3r" value="unsafe / dishonesty" style="endArrow=classic;html=1;rounded=0;exitX=1;exitY=0.5;entryX=0;entryY=0.5;fontSize=10" edge="1" parent="1" source="q3" target="rf"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="e_q3r" value="unsafe / dishonesty / off_topic" style="endArrow=classic;html=1;rounded=0;exitX=1;exitY=0.5;entryX=0;entryY=0.5;fontSize=10" edge="1" parent="1" source="q3" target="rf"><mxGeometry relative="1" as="geometry" /></mxCell>
         <mxCell id="e_q45" style="endArrow=classic;html=1;rounded=0" edge="1" parent="1" source="q4" target="q5"><mxGeometry relative="1" as="geometry" /></mxCell>
         <mxCell id="e_q56" value="yes" style="endArrow=classic;html=1;rounded=0;fontSize=10" edge="1" parent="1" source="q5" target="q6"><mxGeometry relative="1" as="geometry" /></mxCell>
         <mxCell id="e_q5i" value="no" style="endArrow=classic;html=1;rounded=0;exitX=1;exitY=0.5;entryX=0;entryY=0.5;fontSize=10" edge="1" parent="1" source="q5" target="ic"><mxGeometry relative="1" as="geometry" /></mxCell>

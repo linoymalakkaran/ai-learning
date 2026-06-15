@@ -70,6 +70,7 @@ class HealthResponse(BaseModel):
     version: str
     index_loaded: bool
     llm_provider: str
+    llm_override_enabled: bool = False
 
 
 class IngestRequest(BaseModel):

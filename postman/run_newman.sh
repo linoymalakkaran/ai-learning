@@ -17,6 +17,10 @@
 #   # Or point at a custom env file:
 #   ENV_FILE=./postman/qa.postman_environment.json ./postman/run_newman.sh
 #
+#   # Or force the LLM for every /ask in this run (requires ENABLE_LLM_OVERRIDE=true
+#   # on the server). Valid values: deterministic | azure_openai
+#   LLM_PROVIDER=deterministic ENV=docker-desktop ./postman/run_newman.sh
+#
 # Exit codes: 0 on full pass, non-zero on any assertion failure.
 
 set -euo pipefail
@@ -59,8 +63,13 @@ if [[ -n "${BASE_URL:-}" ]]; then
   NEWMAN_ARGS+=(--env-var "base_url=${BASE_URL}")
 fi
 
+if [[ -n "${LLM_PROVIDER:-}" ]]; then
+  NEWMAN_ARGS+=(--env-var "llm_provider=${LLM_PROVIDER}")
+fi
+
 echo "==> env: ${ENV_FILE}"
 echo "==> base_url override: ${BASE_URL:-<from env file>}"
+echo "==> llm_provider override: ${LLM_PROVIDER:-<from env file>}"
 echo
 
 npx --yes newman "${NEWMAN_ARGS[@]}"

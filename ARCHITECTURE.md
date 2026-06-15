@@ -8,34 +8,10 @@ LLM grounded in real page-level citations, refusing unsafe and dishonesty reques
 
 ## High-Level Flow
 
-```mermaid
-flowchart TB
-    subgraph Ingestion["One-time ingestion (CLI or POST /ingest)"]
-        PDF[A Quick Algebra Review.pdf<br/>31 pages] --> P[parser<br/>pypdf]
-        P --> S[sectioner<br/>TOC + alias table]
-        S --> C[chunker<br/>~2200 chars + 350 overlap]
-        C --> CJ[(chunks.jsonl)]
-        C --> BP[(bm25.pkl)]
-    end
-    subgraph Query["Per-request query path (POST /ask)"]
-        Q[Question] --> SC[Safety classifier]
-        SC -->|in_scope| R[BM25 retriever]
-        SC -->|refused / off_topic| RR[Canned refusal]
-        R --> TG{Threshold gate<br/>score + coverage}
-        TG -->|fail| IC[insufficient_context]
-        TG -->|pass| L[LLM<br/>deterministic OR azure_openai]
-        L --> CV[Citation validator<br/>drop unknown tags]
-        CV -->|no valid tag| IC
-        CV -->|valid tags| RESP[AskResponse + sources]
-    end
-    CJ --> R
-    BP --> R
-    RR --> QL[(logs/quality.jsonl)]
-    IC --> QL
-    RESP --> QL
-```
+![High-level flow: PDF ingestion + per-request /ask path](architecture/system-flow.png)
 
-A visual version is also available at
+Diagram source: [architecture/system-flow.mmd](architecture/system-flow.mmd) (Mermaid).
+A more detailed editable version is at
 [architecture/system-architecture.drawio](architecture/system-architecture.drawio)
 (open with [draw.io](https://app.diagrams.net/) or the VS Code extension).
 

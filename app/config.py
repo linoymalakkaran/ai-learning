@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     azure_openai_api_key: str | None = None
     azure_openai_model: str = "gpt-5.2-codex"
 
+    # Dev-only toggle: when true, /ask accepts an `X-Llm-Provider` header that overrides
+    # `llm_provider` for the duration of that single request. Off by default.
+    enable_llm_override: bool = False
+
     embedding_provider: EmbeddingProvider = "none"
     retrieval_top_k: int = 5
     retrieval_min_score: float = 4.0

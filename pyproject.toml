@@ -2,7 +2,7 @@
 name = "ai-learning-assistant"
 version = "0.1.0"
 description = "RAG-based AI learning assistant for the Algebra Review textbook"
-requires-python = ">=3.11,<3.13"
+requires-python = ">=3.11,<3.15"
 readme = "README.md"
 dependencies = [
   "fastapi>=0.115",

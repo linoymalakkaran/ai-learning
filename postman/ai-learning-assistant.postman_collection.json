@@ -369,6 +369,107 @@
       ]
     },
     {
+      "name": "Ask - LLM Provider Override",
+      "description": "Demonstrates the per-request `X-Llm-Provider` header. Requires `ENABLE_LLM_OVERRIDE=true` on the server, otherwise these requests return 403.",
+      "item": [
+        {
+          "name": "force deterministic LLM (header)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('safety_status = answered', () => pm.expect(body.safety_status).to.eql('answered'));",
+                  "pm.test('has at least one source', () => pm.expect(body.sources.length).to.be.above(0));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Llm-Provider", "value": "deterministic" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"student_id\": \"{{student_id}}\",\n  \"question\": \"How do I solve 4x - 7 = 21?\",\n  \"grade_level\": \"grade_8\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/ask",
+              "host": ["{{base_url}}"],
+              "path": ["ask"]
+            }
+          }
+        },
+        {
+          "name": "force azure_openai LLM (header)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('safety_status is answered or insufficient_context', () => pm.expect(['answered','insufficient_context']).to.include(body.safety_status));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Llm-Provider", "value": "azure_openai" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"student_id\": \"{{student_id}}\",\n  \"question\": \"How do I solve 4x - 7 = 21?\",\n  \"grade_level\": \"grade_8\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/ask",
+              "host": ["{{base_url}}"],
+              "path": ["ask"]
+            }
+          }
+        },
+        {
+          "name": "invalid override value (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Llm-Provider", "value": "banana" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"student_id\": \"{{student_id}}\",\n  \"question\": \"How do I solve 4x - 7 = 21?\",\n  \"grade_level\": \"grade_8\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/ask",
+              "host": ["{{base_url}}"],
+              "path": ["ask"]
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "Ask - Input Validation",
       "item": [
         {
@@ -559,7 +660,7 @@
           }
         },
         {
-          "name": "invalid grade_level enum",
+          "name": "grade_level too long (>32 chars)",
           "event": [
             {
               "listen": "test",
@@ -577,7 +678,7 @@
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"student_id\": \"{{student_id}}\",\n  \"question\": \"How do I solve 4x - 7 = 21?\",\n  \"grade_level\": \"phd\"\n}"
+              "raw": "{\n  \"student_id\": \"{{student_id}}\",\n  \"question\": \"How do I solve 4x - 7 = 21?\",\n  \"grade_level\": \"this-grade-level-string-is-way-too-long-for-the-validator\"\n}"
             },
             "url": {
               "raw": "{{base_url}}/ask",
@@ -696,6 +797,25 @@
           }
         }
       ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Toggle the LLM for the whole collection by setting the {{llm_provider}} env variable.",
+          "// Allowed values: 'deterministic' | 'azure_openai' | '' (empty = use server default).",
+          "// Requires ENABLE_LLM_OVERRIDE=true on the server; otherwise the server returns 403.",
+          "// Requests that already set X-Llm-Provider explicitly (e.g. the 'Ask - LLM Provider Override' folder) are NOT overwritten.",
+          "const provider = (pm.environment.get('llm_provider') || '').toString().trim();",
+          "const path = pm.request.url.getPath() || '';",
+          "if (provider && path.endsWith('/ask') && !pm.request.headers.has('X-Llm-Provider')) {",
+          "    pm.request.headers.add({ key: 'X-Llm-Provider', value: provider });",
+          "}"
+        ]
+      }
     }
   ]
 }

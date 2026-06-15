@@ -31,8 +31,8 @@ def _load_retriever(chunks_path: str, bm25_path: str) -> BM25Retriever:
     return BM25Retriever.load(Path(chunks_path), Path(bm25_path))
 
 
-def build_llm(settings: Settings) -> LLMClient:
-    provider = settings.llm_provider
+def build_llm(settings: Settings, provider_override: str | None = None) -> LLMClient:
+    provider = provider_override or settings.llm_provider
     if provider == "deterministic":
         return DeterministicClient()
     if provider == "azure_openai":
@@ -51,9 +51,11 @@ class AskService:
         self._llm = llm
 
     @classmethod
-    def from_settings(cls, settings: Settings) -> "AskService":
+    def from_settings(
+        cls, settings: Settings, llm_override: str | None = None
+    ) -> "AskService":
         retriever = _load_retriever(str(settings.chunks_path), str(settings.bm25_path))
-        llm = build_llm(settings)
+        llm = build_llm(settings, provider_override=llm_override)
         return cls(settings=settings, retriever=retriever, llm=llm)
 
     def answer(

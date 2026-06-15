@@ -17,4 +17,5 @@ async def health(settings: Settings = Depends(get_settings)) -> HealthResponse:
         version=__version__,
         index_loaded=settings.chunks_path.exists(),
         llm_provider=settings.llm_provider,
+        llm_override_enabled=settings.enable_llm_override,
     )

@@ -158,6 +158,40 @@ AZURE_OPENAI_MODEL=gpt-5.2-codex
 Never commit `.env`. It is gitignored and dockerignored. The endpoint must be reachable from the
 runtime network — corporate VPN may be required.
 
+### Switching LLM provider per request (Postman / dev convenience)
+
+If you want to flip between `deterministic` and `azure_openai` from Postman or curl without
+restarting the app:
+
+1. In `.env`, set `ENABLE_LLM_OVERRIDE=true` (default: `false`). Restart once. `GET /health`
+   will then report `"llm_override_enabled": true`.
+2. On any `/ask` call, add the request header `X-Llm-Provider: deterministic` or
+   `X-Llm-Provider: azure_openai`. The header selects the LLM **for that single request
+   only**; the next request without the header falls back to `LLM_PROVIDER`.
+
+Example (curl):
+
+```bash
+curl -X POST http://localhost:8000/ask \
+  -H "Content-Type: application/json" \
+  -H "X-Llm-Provider: deterministic" \
+  -d '{"student_id":"student-123","question":"How do I solve 4x - 7 = 21?","grade_level":"grade_8"}'
+```
+
+In Postman: open the request, Headers tab, add `X-Llm-Provider` = `deterministic` (or
+`azure_openai`). The Postman collection ships with a ready-to-clone example under
+`Ask - LLM Provider Override`.
+
+Error behaviour:
+
+| Condition | Status | Body |
+|---|---|---|
+| Header sent while `ENABLE_LLM_OVERRIDE=false` | 403 | `"LLM override is disabled. ..."` |
+| Header value not in `{deterministic, azure_openai}` | 400 | `"Invalid X-Llm-Provider value ..."` |
+| `azure_openai` selected but `AZURE_OPENAI_*` env vars not set | 400 | `"AZURE_OPENAI_ENDPOINT is required"` etc. |
+
+Keep `ENABLE_LLM_OVERRIDE=false` in any shared / production environment.
+
 ## API
 
 ### `GET /health`
@@ -167,11 +201,14 @@ runtime network — corporate VPN may be required.
   "status": "ok",
   "version": "0.1.0",
   "index_loaded": true,
-  "llm_provider": "deterministic"
+  "llm_provider": "deterministic",
+  "llm_override_enabled": false
 }
 ```
 
 `index_loaded` is `false` until the ingestion CLI has produced `index/chunks.jsonl`.
+`llm_override_enabled` mirrors `ENABLE_LLM_OVERRIDE` and tells you whether the
+`X-Llm-Provider` request header will be honoured.
 
 ### `POST /ask`
 
@@ -291,8 +328,13 @@ BASE_URL=http://localhost:8000 ./shell-test/run_api_tests.sh   # 77 assertions /
 
 ### Postman / Newman
 
-A Postman collection + Newman runner with **72 assertions across 22 requests** in 5 folders.
+A Postman collection + Newman runner with **78 assertions across 25 requests** in 6 folders.
 See [postman/README.md](postman/README.md).
+
+LLM provider can be flipped per request via the `X-Llm-Provider` header (when
+`ENABLE_LLM_OVERRIDE=true`); the collection has a pre-request script that wires
+this to the `llm_provider` env variable so you can toggle the whole run from
+one place. See [postman/README.md#toggling-the-llm-provider-deterministic-vs-azure-openai](postman/README.md#toggling-the-llm-provider-deterministic-vs-azure-openai).
 
 ```bash
 BASE_URL=http://localhost:8000 ./postman/run_newman.sh

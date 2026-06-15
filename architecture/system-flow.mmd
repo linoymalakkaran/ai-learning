@@ -1,3 +1,7 @@
+%% Source for architecture/system-flow.png (embedded in ARCHITECTURE.md).
+%% Regenerate after edits:
+%%   docker run --rm -v "$PWD/architecture:/data" minlag/mermaid-cli \
+%%     -i /data/system-flow.mmd -o /data/system-flow.png -b white -w 1600
 flowchart TB
     subgraph Ingestion["One-time ingestion (CLI or POST /ingest)"]
         PDF[A Quick Algebra Review.pdf<br/>31 pages] --> P[parser<br/>pypdf]
